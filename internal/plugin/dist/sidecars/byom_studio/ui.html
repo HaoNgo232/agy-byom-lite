@@ -7,11 +7,12 @@
 <script src="/preload.js"></script>
 <style>
   :root {
-    --by-bg: var(--background, #f7f7f8);
+    color-scheme: light dark;
+    --by-bg: var(--background, #f6f7f9);
     --by-card: var(--card, #ffffff);
-    --by-muted: var(--muted, #eff0f1);
-    --by-fg: var(--foreground, #1d1f21);
-    --by-fg-muted: var(--muted-foreground, #5d676f);
+    --by-muted: var(--muted, #eef0f3);
+    --by-fg: var(--foreground, #181a1f);
+    --by-fg-muted: var(--muted-foreground, #5f6672);
     --by-border: var(--border, rgba(0, 0, 0, 0.1));
     --by-primary: var(--primary, #007acc);
     --by-primary-fg: var(--primary-foreground, #ffffff);
@@ -23,12 +24,12 @@
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --by-bg: var(--background, #181a1b);
-      --by-card: var(--card, #202325);
-      --by-muted: var(--muted, #2a2e30);
+      --by-bg: var(--background, #141619);
+      --by-card: var(--card, #1c1f24);
+      --by-muted: var(--muted, #252930);
       --by-fg: var(--foreground, #e8eaed);
       --by-fg-muted: var(--muted-foreground, #9aa0a6);
-      --by-border: var(--border, rgba(255, 255, 255, 0.12));
+      --by-border: var(--border, rgba(255, 255, 255, 0.1));
       --by-primary: var(--primary, #3b9eff);
       --by-success: #4caf50;
       --by-warning: #e0a82e;
@@ -37,17 +38,17 @@
   * { box-sizing: border-box; }
   body {
     margin: 0;
-    padding: 16px;
+    padding: 20px 16px 28px;
     background: var(--by-bg);
     color: var(--by-fg);
     font: 13px/1.45 var(--by-font);
   }
   .wrap {
-    max-width: 720px;
+    max-width: 860px;
     margin: 0 auto;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 14px;
   }
   .header {
     display: flex;
@@ -114,7 +115,8 @@
   }
   input[type="text"],
   input[type="password"],
-  input[type="search"] {
+  input[type="search"],
+  input[type="number"] {
     width: 100%;
     padding: 7px 10px;
     border: 1px solid var(--by-border);
@@ -122,10 +124,24 @@
     background: var(--by-bg);
     color: var(--by-fg);
     font: 13px var(--by-mono);
+    font-variant-numeric: tabular-nums;
     outline: none;
+    transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  input[type="number"] {
+    appearance: textfield;
+    -moz-appearance: textfield;
+  }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    opacity: 0.45;
   }
   input:focus {
     border-color: var(--by-primary);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--by-primary) 22%, transparent);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    input, button, .model-item { transition: none !important; }
   }
   .input-row {
     display: flex;
@@ -172,37 +188,94 @@
   .notice.ok { border-color: var(--by-success); color: var(--by-success); }
   .notice.err { border-color: var(--by-error); color: var(--by-error); }
   .notice.warn { border-color: var(--by-warning); color: var(--by-warning); }
-  .model-list {
-    max-height: 320px;
-    overflow-y: auto;
+  .model-table {
     border: 1px solid var(--by-border);
-    border-radius: 6px;
+    border-radius: 8px;
     background: var(--by-bg);
+    overflow: hidden;
+  }
+  .model-head {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr) 64px 106px 96px;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    background: var(--by-muted);
+    border-bottom: 1px solid var(--by-border);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--by-fg-muted);
+  }
+  .model-head .col-num { text-align: right; }
+  .model-list {
+    max-height: 410px;
+    overflow-y: auto;
+    scrollbar-width: thin;
   }
   .model-item {
-    display: flex;
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr) 64px 106px 96px;
     align-items: center;
-    gap: 8px;
-    padding: 7px 10px;
+    gap: 10px;
+    padding: 7px 12px;
     border-bottom: 1px solid var(--by-border);
     cursor: default;
     user-select: none;
+    transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .model-item.selected {
+    background: color-mix(in srgb, var(--by-primary) 7%, transparent);
+  }
+  .model-item input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    accent-color: var(--by-primary);
+    cursor: pointer;
+  }
+  .model-main {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
   }
   .model-item .ctx-input {
-    width: 72px;
-    padding: 3px 6px;
-    font-size: 11px;
+    width: 100%;
+    padding: 4px 8px;
+    font-size: 12px;
+    text-align: right;
+    background: var(--by-card);
   }
   .model-item:last-child { border-bottom: none; }
   .model-item:hover { background: var(--by-muted); }
   .model-id {
     font: 12px var(--by-mono);
-    word-break: break-all;
-    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .model-meta {
     font-size: 11px;
     color: var(--by-fg-muted);
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .model-ctx-tag {
+    text-align: right;
+    font-size: 11px;
+    color: var(--by-fg-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  @media (max-width: 620px) {
+    .model-head { display: none; }
+    .model-item {
+      grid-template-columns: 20px minmax(0, 1fr);
+      gap: 6px 8px;
+    }
+    .model-ctx-tag { display: none; }
+    .model-item .ctx-input { grid-column: 2; }
   }
   .empty {
     padding: 20px;
@@ -275,8 +348,17 @@
       <button id="btnClearAll" class="sm" type="button">Clear</button>
     </div>
 
-    <div id="modelList" class="model-list">
-      <div class="empty">No models loaded yet. Enter Base URL &amp; API Key, then click Fetch Models.</div>
+    <div class="model-table">
+      <div class="model-head">
+        <span></span>
+        <span>Model</span>
+        <span class="col-num">Limit</span>
+        <span class="col-num">Context</span>
+        <span class="col-num">Max Out</span>
+      </div>
+      <div id="modelList" class="model-list">
+        <div class="empty">No models loaded yet. Enter Base URL &amp; API Key, then click Fetch Models.</div>
+      </div>
     </div>
 
     <div class="input-row">
@@ -372,7 +454,7 @@
     list.innerHTML = '';
     for (const m of items) {
       const row = document.createElement('div');
-      row.className = 'model-item';
+      row.className = 'model-item' + (m.enabled ? ' selected' : '');
 
       const cb = document.createElement('input');
       cb.type = 'checkbox';
@@ -380,36 +462,31 @@
       cb.addEventListener('change', () => {
         m.enabled = cb.checked;
         if (m.raw) m.raw.enabled = cb.checked;
+        row.className = 'model-item' + (m.enabled ? ' selected' : '');
         const sel = Array.from(modelMap.values()).filter((x) => x.enabled).length;
         $('countText').textContent = `${sel} / ${modelMap.size} selected`;
       });
 
+      const main = document.createElement('div');
+      main.className = 'model-main';
       const spanId = document.createElement('span');
       spanId.className = 'model-id';
       spanId.textContent = m.id;
-
-      row.appendChild(cb);
-      row.appendChild(spanId);
+      main.appendChild(spanId);
+      if (m.name && m.name !== m.id) {
+        const spanName = document.createElement('span');
+        spanName.className = 'model-meta';
+        spanName.textContent = m.name;
+        main.appendChild(spanName);
+      }
 
       const cur = m.raw || {};
       const ctxVal = cur.contextWindow || m.contextWindow || 0;
       const outVal = cur.maxTokens || m.maxTokens || 0;
       const badge = document.createElement('span');
-      badge.className = 'model-meta';
-      badge.textContent = ctxVal ? `${fmtCtx(ctxVal)} ctx` : '';
+      badge.className = 'model-ctx-tag';
+      badge.textContent = ctxVal ? fmtCtx(ctxVal) : '-';
       badge.title = outVal ? `max output ${outVal}` : '';
-      row.appendChild(badge);
-
-      if (m.name && m.name !== m.id) {
-        const spanName = document.createElement('span');
-        spanName.className = 'model-meta';
-        spanName.textContent = m.name;
-        row.appendChild(spanName);
-      }
-
-      const spacer = document.createElement('span');
-      spacer.className = 'spacer';
-      row.appendChild(spacer);
 
       const mkNum = (val, title, onChange) => {
         const inp = document.createElement('input');
@@ -427,10 +504,15 @@
         });
         return inp;
       };
+
+      row.appendChild(cb);
+      row.appendChild(main);
+      row.appendChild(badge);
       row.appendChild(mkNum(ctxVal, 'Context window (tokens)', (v) => {
         m.contextWindow = v;
         if (!m.raw) m.raw = defaultModelObj(m.id, m.name, m.enabled);
         m.raw.contextWindow = v;
+        badge.textContent = v > 0 ? fmtCtx(v) : '-';
       }));
       row.appendChild(mkNum(outVal, 'Max output tokens', (v) => {
         m.maxTokens = v;
