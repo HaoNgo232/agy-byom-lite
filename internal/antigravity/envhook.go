@@ -148,7 +148,7 @@ if exist "%%LOCALAPPDATA%%\Programs\Antigravity\Antigravity.exe" set "AGY_EXE=%%
 if "%%AGY_EXE%%"=="" if exist "%%LOCALAPPDATA%%\Antigravity\Antigravity.exe" set "AGY_EXE=%%LOCALAPPDATA%%\Antigravity\Antigravity.exe"
 if "%%AGY_EXE%%"=="" if exist "%%ProgramFiles%%\Antigravity\Antigravity.exe" set "AGY_EXE=%%ProgramFiles%%\Antigravity\Antigravity.exe"
 if not "%%AGY_EXE%%"=="" (
-  start "" "%%AGY_EXE%%" %%*
+  start "" "%%AGY_EXE%%" --remote-debugging-port=0 %%*
 ) else (
   echo Antigravity.exe not found in %%LOCALAPPDATA%%\Programs\Antigravity, %%LOCALAPPDATA%%\Antigravity, or %%ProgramFiles%%\Antigravity
   echo Launch Antigravity manually from this shell with CLOUD_CODE_URL=%s
