@@ -664,8 +664,12 @@
       const prev = modelMap.get(id);
       if (prev) {
         if (!prev.raw) prev.raw = defaultModelObj(id, fm.name || id, prev.enabled);
-        if (fm.contextWindow > 0 && !(prev.raw.contextWindow > 0)) prev.raw.contextWindow = fm.contextWindow;
-        if (fm.maxTokens > 0 && !(prev.raw.maxTokens > 0)) prev.raw.maxTokens = fm.maxTokens;
+        const isDefault = (!prev.raw.contextWindow || prev.raw.contextWindow === 128000) && (!prev.raw.maxTokens || prev.raw.maxTokens === 16384);
+        if (fm.contextWindow > 0 && (isDefault || !prev.raw.contextWindow)) prev.raw.contextWindow = fm.contextWindow;
+        if (fm.maxTokens > 0 && (isDefault || !prev.raw.maxTokens)) {
+          prev.raw.maxTokens = fm.maxTokens;
+          if (!prev.raw.defaultMaxOut || prev.raw.defaultMaxOut > fm.maxTokens) prev.raw.defaultMaxOut = fm.maxTokens;
+        }
         prev.contextWindow = prev.raw.contextWindow || 0;
         prev.maxTokens = prev.raw.maxTokens || 0;
         nextMap.set(id, prev);
