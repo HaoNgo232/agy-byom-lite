@@ -465,6 +465,7 @@
         row.className = 'model-item' + (m.enabled ? ' selected' : '');
         const sel = Array.from(modelMap.values()).filter((x) => x.enabled).length;
         $('countText').textContent = `${sel} / ${modelMap.size} selected`;
+        scheduleAutoSave();
       });
 
       const main = document.createElement('div');
@@ -513,12 +514,14 @@
         if (!m.raw) m.raw = defaultModelObj(m.id, m.name, m.enabled);
         m.raw.contextWindow = v;
         badge.textContent = v > 0 ? fmtCtx(v) : '-';
+        scheduleAutoSave();
       }));
       row.appendChild(mkNum(outVal, 'Max output tokens', (v) => {
         m.maxTokens = v;
         if (!m.raw) m.raw = defaultModelObj(m.id, m.name, m.enabled);
         m.raw.maxTokens = v;
         if (v > 0 && (!m.raw.defaultMaxOut || m.raw.defaultMaxOut > v)) m.raw.defaultMaxOut = v;
+        scheduleAutoSave();
       }));
 
       list.appendChild(row);
@@ -598,6 +601,7 @@
       }
     }
     renderModels();
+    scheduleAutoSave();
   });
 
   $('btnClearAll').addEventListener('click', () => {
@@ -609,6 +613,7 @@
       }
     }
     renderModels();
+    scheduleAutoSave();
   });
 
   $('btnAddCustom').addEventListener('click', () => {
@@ -623,6 +628,7 @@
     }
     $('customModelInput').value = '';
     renderModels();
+    scheduleAutoSave();
   });
 
   $('btnFetch').addEventListener('click', async () => {
@@ -684,14 +690,16 @@
         });
       }
     }
-    // Keep any already-enabled custom models even if absent from /v1/models
+    // Keep any already-enabled or customized models even if absent from /v1/models
     for (const [id, prev] of modelMap.entries()) {
-      if (prev.enabled && !nextMap.has(id)) {
+      const customized = prev.raw && ((prev.raw.contextWindow > 0 && prev.raw.contextWindow !== 128000) || (prev.raw.maxTokens > 0 && prev.raw.maxTokens !== 16384));
+      if ((prev.enabled || customized) && !nextMap.has(id)) {
         nextMap.set(id, prev);
       }
     }
     modelMap = nextMap;
     renderModels();
+    await saveConfig(true);
     showNotice($('provNotice'), 'ok', `Fetched ${fetched.length} models from ${res.data.endpoint || baseUrl}.`);
   });
 
@@ -726,15 +734,21 @@
     }
   });
 
-  $('btnSave').addEventListener('click', async () => {
+  let autoSaveTimer = null;
+  function scheduleAutoSave() {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = setTimeout(() => { saveConfig(true); }, 400);
+  }
+
+  async function saveConfig(silent) {
     if (!fullConfig) {
-      showNotice($('saveNotice'), 'err', 'Config not loaded yet.');
+      if (!silent) showNotice($('saveNotice'), 'err', 'Config not loaded yet.');
       return;
     }
     const baseUrl = $('baseUrl').value.trim();
     const apiKey = $('apiKey').value.trim();
     if (!baseUrl) {
-      showNotice($('saveNotice'), 'err', 'Base URL is required.');
+      if (!silent) showNotice($('saveNotice'), 'err', 'Base URL is required.');
       return;
     }
 
@@ -761,13 +775,15 @@
       providers: [provider],
     };
 
-    $('btnSave').disabled = true;
-    showNotice($('saveNotice'), '', '');
+    if (!silent) {
+      $('btnSave').disabled = true;
+      showNotice($('saveNotice'), '', '');
+    }
     const res = await api('/api/config', {
       method: 'PUT',
       body: JSON.stringify(nextCfg),
     });
-    $('btnSave').disabled = false;
+    if (!silent) $('btnSave').disabled = false;
 
     if (!res.ok || res.data.ok === false) {
       showNotice($('saveNotice'), 'err', res.data.error || 'Save failed.');
@@ -779,8 +795,10 @@
     }
     updateSyncBanner(res.data);
     const count = models.filter((m) => m.enabled).length;
-    showNotice($('saveNotice'), 'ok', `Saved & synced (${count} model${count === 1 ? '' : 's'} enabled).`);
-  });
+    showNotice($('saveNotice'), 'ok', `${silent ? 'Auto-saved' : 'Saved'} & synced (${count} model${count === 1 ? '' : 's'} enabled).`);
+  }
+
+  $('btnSave').addEventListener('click', () => saveConfig(false));
 
   $('btnSync').addEventListener('click', async () => {
     $('btnSync').disabled = true;
