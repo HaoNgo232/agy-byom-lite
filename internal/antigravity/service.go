@@ -62,6 +62,13 @@ func UninstallService() (string, error) {
 		appData := os.Getenv("APPDATA")
 		vbsPath := filepath.Join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "agy-byom.vbs")
 		_ = os.Remove(vbsPath)
+		if home != "" {
+			_ = os.Remove(filepath.Join(home, "Desktop", "Antigravity (BYOM).lnk"))
+		}
+		if appData != "" {
+			_ = os.Remove(filepath.Join(appData, "agy-byom", "antigravity-byom.ico"))
+		}
+		_ = exec.Command("schtasks", "/Delete", "/TN", "BYOM-Lite", "/F").Run()
 		return "Removed Windows Startup launcher: " + vbsPath + " (stop any running agy-byom.exe from Task Manager if needed)", nil
 	default:
 		return "", fmt.Errorf("unsupported OS %q", runtime.GOOS)
@@ -226,7 +233,82 @@ func installWindowsStartup(absBin string) (string, error) {
 	if err := exec.Command("wscript.exe", vbsPath).Start(); err != nil {
 		_ = exec.Command(absBin, "serve").Start()
 	}
+	shortcutMsg := setupWindowsDesktopShortcut(appData)
+	if shortcutMsg != "" {
+		return fmt.Sprintf("Installed and started Windows Startup launcher at %s; %s", vbsPath, shortcutMsg), nil
+	}
 	return fmt.Sprintf("Installed and started Windows Startup launcher at %s", vbsPath), nil
+}
+
+func setupWindowsDesktopShortcut(appData string) string {
+	psScript := `
+$ErrorActionPreference = 'SilentlyContinue'
+$appData = $env:APPDATA
+$byomDir = Join-Path $appData 'agy-byom'
+New-Item -ItemType Directory -Force -Path $byomDir | Out-Null
+$icoOut = Join-Path $byomDir 'antigravity-byom.ico'
+$agyCandidates = @(
+  "$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe",
+  "$env:LOCALAPPDATA\Antigravity\Antigravity.exe",
+  "$env:ProgramFiles\Antigravity\Antigravity.exe"
+)
+$agyExe = $agyCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($agyExe) {
+  Add-Type -AssemblyName System.Drawing
+  $srcIcon = [System.Drawing.Icon]::ExtractAssociatedIcon($agyExe)
+  $srcBmp = $srcIcon.ToBitmap()
+  $size = 48
+  $bmp = New-Object System.Drawing.Bitmap $size, $size
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+  $g.DrawImage($srcBmp, 0, 0, $size, $size)
+  $g.Dispose()
+  for ($y = 0; $y -lt $bmp.Height; $y++) {
+    for ($x = 0; $x -lt $bmp.Width; $x++) {
+      $c = $bmp.GetPixel($x, $y)
+      if ($c.A -gt 10) {
+        $r = [Math]::Min(255, [int]($c.R * 0.55 + $c.B * 0.55 + 50))
+        $gVal = [Math]::Min(255, [int]($c.G * 0.35))
+        $b = [Math]::Min(255, [int]($c.B * 0.85 + $c.R * 0.2 + 40))
+        $bmp.SetPixel($x, $y, [System.Drawing.Color]::FromArgb($c.A, $r, $gVal, $b))
+      }
+    }
+  }
+  $g2 = [System.Drawing.Graphics]::FromImage($bmp)
+  $g2.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+  $badgeBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 16, 185, 129))
+  $borderPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::White), 2
+  $g2.FillEllipse($badgeBrush, $size - 16, $size - 16, 14, 14)
+  $g2.DrawEllipse($borderPen, $size - 16, $size - 16, 14, 14)
+  $g2.Dispose(); $badgeBrush.Dispose(); $borderPen.Dispose()
+  $msPng = New-Object System.IO.MemoryStream
+  $bmp.Save($msPng, [System.Drawing.Imaging.ImageFormat]::Png)
+  $pngBytes = $msPng.ToArray()
+  $msPng.Dispose(); $bmp.Dispose(); $srcBmp.Dispose(); $srcIcon.Dispose()
+  $fs = [System.IO.File]::Create($icoOut)
+  $bw = New-Object System.IO.BinaryWriter $fs
+  $bw.Write([uint16]0); $bw.Write([uint16]1); $bw.Write([uint16]1)
+  $bw.Write([byte]$size); $bw.Write([byte]$size); $bw.Write([byte]0); $bw.Write([byte]0)
+  $bw.Write([uint16]1); $bw.Write([uint16]32)
+  $bw.Write([uint32]$pngBytes.Length); $bw.Write([uint32]22)
+  $bw.Write($pngBytes)
+  $bw.Close(); $fs.Close()
+}
+$desktop = [Environment]::GetFolderPath('Desktop')
+$lnkPath = Join-Path $desktop 'Antigravity (BYOM).lnk'
+$ws = New-Object -ComObject WScript.Shell
+$sc = $ws.CreateShortcut($lnkPath)
+$sc.TargetPath = Join-Path $byomDir 'launch-antigravity.cmd'
+$sc.WorkingDirectory = $byomDir
+if (Test-Path $icoOut) { $sc.IconLocation = "$icoOut,0" }
+$sc.WindowStyle = 7
+$sc.Description = 'Launch Antigravity with BYOM Lite models'
+$sc.Save()
+`
+	if err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", psScript).Run(); err != nil {
+		return ""
+	}
+	return "created Desktop shortcut Antigravity (BYOM).lnk"
 }
 
 func buildWindowsStartupVBS(absBin string) string {
