@@ -11,7 +11,17 @@ Local loopback gateway (`127.0.0.1:24180`) and minimal Studio UI for connecting 
 
 ## Installation (Windows)
 
-### Prerequisites
+### Quick Install (One-Liner)
+
+Requires [Git](https://git-scm.com/) and [Go](https://go.dev/dl/) 1.22+:
+
+```powershell
+irm https://raw.githubusercontent.com/HaoNgo232/agy-byom-lite/main/install.ps1 | iex
+```
+
+### Manual Install
+
+#### Prerequisites
 - [Go](https://go.dev/dl/) 1.22+
 - Google Antigravity installed
 
