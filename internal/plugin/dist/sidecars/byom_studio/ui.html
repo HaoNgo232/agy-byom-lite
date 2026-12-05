@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>BYOM Lite</title>
+<script src="/preload.js"></script>
+<style>
+  :root {
+    --by-bg: var(--background, #f7f7f8);
+    --by-card: var(--card, #ffffff);
+    --by-muted: var(--muted, #eff0f1);
+    --by-fg: var(--foreground, #1d1f21);
+    --by-fg-muted: var(--muted-foreground, #5d676f);
+    --by-border: var(--border, rgba(0, 0, 0, 0.1));
+    --by-primary: var(--primary, #007acc);
+    --by-primary-fg: var(--primary-foreground, #ffffff);
+    --by-error: var(--error, #cb3d3d);
+    --by-success: #2e8540;
+    --by-warning: #b07d12;
+    --by-font: var(--font-family, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+    --by-mono: var(--editor-font-family, ui-monospace, SFMono-Regular, Consolas, monospace);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --by-bg: var(--background, #181a1b);
+      --by-card: var(--card, #202325);
+      --by-muted: var(--muted, #2a2e30);
+      --by-fg: var(--foreground, #e8eaed);
+      --by-fg-muted: var(--muted-foreground, #9aa0a6);
+      --by-border: var(--border, rgba(255, 255, 255, 0.12));
+      --by-primary: var(--primary, #3b9eff);
+      --by-success: #4caf50;
+      --by-warning: #e0a82e;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px;
+    background: var(--by-bg);
+    color: var(--by-fg);
+    font: 13px/1.45 var(--by-font);
+  }
+  .wrap {
+    max-width: 720px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    background: var(--by-muted);
+    color: var(--by-fg-muted);
+  }
+  .badge.ok { color: var(--by-success); }
+  .badge.err { color: var(--by-error); }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .card {
+    background: var(--by-card);
+    border: 1px solid var(--by-border);
+    border-radius: 8px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .card-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  label {
+    font-size: 12px;
+    color: var(--by-fg-muted);
+    font-weight: 500;
+  }
+  input[type="text"],
+  input[type="password"],
+  input[type="search"] {
+    width: 100%;
+    padding: 7px 10px;
+    border: 1px solid var(--by-border);
+    border-radius: 6px;
+    background: var(--by-bg);
+    color: var(--by-fg);
+    font: 13px var(--by-mono);
+    outline: none;
+  }
+  input:focus {
+    border-color: var(--by-primary);
+  }
+  .input-row {
+    display: flex;
+    gap: 6px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .spacer { flex: 1; }
+  button {
+    padding: 7px 12px;
+    border-radius: 6px;
+    border: 1px solid var(--by-border);
+    background: var(--by-muted);
+    color: var(--by-fg);
+    font: 12px/1.2 var(--by-font);
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button:hover:not(:disabled) { filter: brightness(0.95); }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  button.primary {
+    background: var(--by-primary);
+    color: var(--by-primary-fg);
+    border-color: var(--by-primary);
+  }
+  button.sm {
+    padding: 4px 9px;
+    font-size: 11px;
+  }
+  .notice {
+    padding: 8px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    border: 1px solid var(--by-border);
+    background: var(--by-muted);
+    display: none;
+  }
+  .notice.show { display: block; }
+  .notice.ok { border-color: var(--by-success); color: var(--by-success); }
+  .notice.err { border-color: var(--by-error); color: var(--by-error); }
+  .notice.warn { border-color: var(--by-warning); color: var(--by-warning); }
+  .model-list {
+    max-height: 320px;
+    overflow-y: auto;
+    border: 1px solid var(--by-border);
+    border-radius: 6px;
+    background: var(--by-bg);
+  }
+  .model-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--by-border);
+    cursor: pointer;
+    user-select: none;
+  }
+  .model-item:last-child { border-bottom: none; }
+  .model-item:hover { background: var(--by-muted); }
+  .model-id {
+    font: 12px var(--by-mono);
+    word-break: break-all;
+    flex: 1;
+  }
+  .model-meta {
+    font-size: 11px;
+    color: var(--by-fg-muted);
+  }
+  .empty {
+    padding: 20px;
+    text-align: center;
+    color: var(--by-fg-muted);
+    font-size: 12px;
+  }
+  .hint {
+    font-size: 11px;
+    color: var(--by-fg-muted);
+    line-height: 1.4;
+  }
+  code {
+    font-family: var(--by-mono);
+    font-size: 11px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div class="title-row">
+      <h1>BYOM Lite</h1>
+      <span id="gwBadge" class="badge"><span class="dot"></span><span id="gwText">Checking...</span></span>
+    </div>
+    <div class="row">
+      <button id="btnSync" class="sm" type="button">Sync Antigravity</button>
+    </div>
+  </div>
+
+  <div id="syncBanner" class="notice warn"></div>
+
+  <div class="card">
+    <h2 class="card-title">
+      <span>Provider (OpenAI-Compatible)</span>
+      <span id="provBadge" class="hint"></span>
+    </h2>
+
+    <div class="field">
+      <label for="baseUrl">Base URL</label>
+      <input id="baseUrl" type="text" placeholder="http://localhost:20128/v1" autocomplete="off" />
+    </div>
+
+    <div class="field">
+      <label for="apiKey">API Key (optional if local auth is disabled)</label>
+      <div class="input-row">
+        <input id="apiKey" type="password" placeholder="sk-..." autocomplete="off" />
+        <button id="btnToggleKey" type="button">Show</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <button id="btnFetch" class="primary" type="button">Fetch Models</button>
+      <button id="btnTest" type="button">Test Selected Model</button>
+      <span class="spacer"></span>
+      <span id="fetchStatus" class="hint"></span>
+    </div>
+    <div id="provNotice" class="notice"></div>
+  </div>
+
+  <div class="card">
+    <h2 class="card-title">
+      <span>Models Shown in Antigravity</span>
+      <span id="countText" class="hint">0 / 0 selected</span>
+    </h2>
+
+    <div class="row">
+      <input id="filterInput" type="search" placeholder="Filter models..." style="flex: 1; min-width: 160px;" />
+      <button id="btnSelectAll" class="sm" type="button">Select All</button>
+      <button id="btnClearAll" class="sm" type="button">Clear</button>
+    </div>
+
+    <div id="modelList" class="model-list">
+      <div class="empty">No models loaded yet. Enter Base URL &amp; API Key, then click Fetch Models.</div>
+    </div>
+
+    <div class="input-row">
+      <input id="customModelInput" type="text" placeholder="Add model ID manually (e.g. openai/gpt-5)" />
+      <button id="btnAddCustom" type="button">Add</button>
+    </div>
+
+    <div class="row">
+      <span class="hint">On Windows Desktop App 2.0, launch Antigravity via <code>launch-antigravity.cmd</code> so models appear.</span>
+      <span class="spacer"></span>
+      <button id="btnSave" class="primary" type="button">Save &amp; Sync</button>
+    </div>
+    <div id="saveNotice" class="notice"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+
+  let fullConfig = null;
+  let primaryProviderId = 'openai-1';
+  // Map of id -> { id, name, enabled, raw }
+  let modelMap = new Map();
+
+  async function api(path, opts) {
+    const res = await window.sidecar.fetch(path, {
+      headers: { 'Content-Type': 'application/json' },
+      ...opts,
+    });
+    const text = await res.text();
+    let data = {};
+    try { data = text ? JSON.parse(text) : {}; } catch { data = { error: text }; }
+    if (!res.ok && !data.error) data.error = 'HTTP ' + res.status;
+    return { ok: res.ok, status: res.status, data };
+  }
+
+  function showNotice(el, kind, msg) {
+    if (!msg) {
+      el.className = 'notice';
+      el.textContent = '';
+      return;
+    }
+    el.className = 'notice show ' + kind;
+    el.textContent = msg;
+  }
+
+  function defaultModelObj(id, name, enabled) {
+    return {
+      id: id,
+      alias: id,
+      name: name || id,
+      enabled: !!enabled,
+      inputs: ['text'],
+      reasoning: true,
+      thinking: {
+        mode: 'enabled',
+        efforts: ['low', 'medium', 'high'],
+        defaultLevel: 'medium',
+      },
+      contextWindow: 128000,
+      maxTokens: 16384,
+      defaultMaxOut: 8192,
+      supportsTools: true,
+    };
+  }
+
+  function renderModels() {
+    const list = $('modelList');
+    const q = $('filterInput').value.trim().toLowerCase();
+    const items = Array.from(modelMap.values()).filter((m) =>
+      !q || m.id.toLowerCase().includes(q) || (m.name && m.name.toLowerCase().includes(q))
+    );
+
+    const total = modelMap.size;
+    const selected = Array.from(modelMap.values()).filter((m) => m.enabled).length;
+    $('countText').textContent = `${selected} / ${total} selected`;
+
+    if (items.length === 0) {
+      list.innerHTML = `<div class="empty">${total === 0 ? 'No models loaded yet. Click Fetch Models above.' : 'No models match filter.'}</div>`;
+      return;
+    }
+
+    list.innerHTML = '';
+    for (const m of items) {
+      const row = document.createElement('label');
+      row.className = 'model-item';
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !!m.enabled;
+      cb.addEventListener('change', () => {
+        m.enabled = cb.checked;
+        if (m.raw) m.raw.enabled = cb.checked;
+        const sel = Array.from(modelMap.values()).filter((x) => x.enabled).length;
+        $('countText').textContent = `${sel} / ${modelMap.size} selected`;
+      });
+
+      const spanId = document.createElement('span');
+      spanId.className = 'model-id';
+      spanId.textContent = m.id;
+
+      row.appendChild(cb);
+      row.appendChild(spanId);
+
+      if (m.name && m.name !== m.id) {
+        const spanName = document.createElement('span');
+        spanName.className = 'model-meta';
+        spanName.textContent = m.name;
+        row.appendChild(spanName);
+      }
+
+      list.appendChild(row);
+    }
+  }
+
+  function updateSyncBanner(ag) {
+    const banner = $('syncBanner');
+    if (!ag) {
+      showNotice(banner, '', '');
+      return;
+    }
+    if (ag.settingsChanged) {
+      showNotice(banner, 'warn', 'Antigravity settings updated. Fully quit and relaunch Antigravity to see changes.');
+    } else {
+      showNotice(banner, '', '');
+    }
+  }
+
+  async function loadInitial() {
+    const [ov, cfgRes] = await Promise.all([api('/api/overview'), api('/api/config')]);
+    const badge = $('gwBadge');
+    const gwText = $('gwText');
+
+    if (!ov.ok || ov.data.offline) {
+      badge.className = 'badge err';
+      gwText.textContent = 'Gateway Offline';
+      showNotice($('provNotice'), 'err', ov.data.error || 'Cannot reach local gateway at 127.0.0.1:24180.');
+      return;
+    }
+
+    badge.className = 'badge ok';
+    gwText.textContent = `Online · v${ov.data.version || ''}`;
+
+    if (cfgRes.ok && cfgRes.data.config) {
+      fullConfig = cfgRes.data.config;
+      const providers = Array.isArray(fullConfig.providers) ? fullConfig.providers : [];
+      const first = providers[0];
+      if (first) {
+        primaryProviderId = first.id || 'openai-1';
+        $('baseUrl').value = first.baseUrl || '';
+        $('apiKey').value = first.apiKey || '';
+        $('provBadge').textContent = `ID: ${primaryProviderId}`;
+        modelMap.clear();
+        for (const m of (first.models || [])) {
+          modelMap.set(m.id, {
+            id: m.id,
+            name: m.name || m.id,
+            enabled: !!m.enabled,
+            raw: m,
+          });
+        }
+      } else {
+        $('baseUrl').value = 'http://localhost:20128/v1';
+      }
+      renderModels();
+    }
+  }
+
+  $('btnToggleKey').addEventListener('click', () => {
+    const inp = $('apiKey');
+    const isPwd = inp.type === 'password';
+    inp.type = isPwd ? 'text' : 'password';
+    $('btnToggleKey').textContent = isPwd ? 'Hide' : 'Show';
+  });
+
+  $('filterInput').addEventListener('input', renderModels);
+
+  $('btnSelectAll').addEventListener('click', () => {
+    const q = $('filterInput').value.trim().toLowerCase();
+    for (const m of modelMap.values()) {
+      if (!q || m.id.toLowerCase().includes(q)) {
+        m.enabled = true;
+        if (m.raw) m.raw.enabled = true;
+      }
+    }
+    renderModels();
+  });
+
+  $('btnClearAll').addEventListener('click', () => {
+    const q = $('filterInput').value.trim().toLowerCase();
+    for (const m of modelMap.values()) {
+      if (!q || m.id.toLowerCase().includes(q)) {
+        m.enabled = false;
+        if (m.raw) m.raw.enabled = false;
+      }
+    }
+    renderModels();
+  });
+
+  $('btnAddCustom').addEventListener('click', () => {
+    const id = $('customModelInput').value.trim();
+    if (!id) return;
+    if (!modelMap.has(id)) {
+      modelMap.set(id, { id, name: id, enabled: true, raw: defaultModelObj(id, id, true) });
+    } else {
+      const m = modelMap.get(id);
+      m.enabled = true;
+      if (m.raw) m.raw.enabled = true;
+    }
+    $('customModelInput').value = '';
+    renderModels();
+  });
+
+  $('btnFetch').addEventListener('click', async () => {
+    const baseUrl = $('baseUrl').value.trim();
+    const apiKey = $('apiKey').value.trim();
+    if (!baseUrl) {
+      showNotice($('provNotice'), 'err', 'Please enter a Base URL.');
+      return;
+    }
+
+    $('btnFetch').disabled = true;
+    $('fetchStatus').textContent = 'Fetching...';
+    showNotice($('provNotice'), '', '');
+
+    const res = await api('/api/models', {
+      method: 'POST',
+      body: JSON.stringify({
+        providerId: primaryProviderId,
+        api: 'openai-compatible',
+        auth: apiKey ? 'bearer' : 'none',
+        baseUrl,
+        apiKey,
+      }),
+    });
+
+    $('btnFetch').disabled = false;
+    $('fetchStatus').textContent = '';
+
+    if (!res.ok || res.data.ok === false) {
+      showNotice($('provNotice'), 'err', res.data.error || 'Failed to fetch models.');
+      return;
+    }
+
+    const fetched = Array.isArray(res.data.models) ? res.data.models : [];
+    const nextMap = new Map();
+    for (const fm of fetched) {
+      const id = fm.id;
+      if (!id) continue;
+      const prev = modelMap.get(id);
+      if (prev) {
+        nextMap.set(id, prev);
+      } else {
+        nextMap.set(id, {
+          id,
+          name: fm.name || id,
+          enabled: false,
+          raw: defaultModelObj(id, fm.name || id, false),
+        });
+      }
+    }
+    // Keep any already-enabled custom models even if absent from /v1/models
+    for (const [id, prev] of modelMap.entries()) {
+      if (prev.enabled && !nextMap.has(id)) {
+        nextMap.set(id, prev);
+      }
+    }
+    modelMap = nextMap;
+    renderModels();
+    showNotice($('provNotice'), 'ok', `Fetched ${fetched.length} models from ${res.data.endpoint || baseUrl}.`);
+  });
+
+  $('btnTest').addEventListener('click', async () => {
+    const baseUrl = $('baseUrl').value.trim();
+    const apiKey = $('apiKey').value.trim();
+    const firstEnabled = Array.from(modelMap.values()).find((m) => m.enabled) || Array.from(modelMap.values())[0];
+    if (!baseUrl || !firstEnabled) {
+      showNotice($('provNotice'), 'err', 'Enter Base URL and select or fetch at least one model to test.');
+      return;
+    }
+
+    $('btnTest').disabled = true;
+    showNotice($('provNotice'), '', '');
+    const res = await api('/api/test', {
+      method: 'POST',
+      body: JSON.stringify({
+        providerId: primaryProviderId,
+        api: 'openai-compatible',
+        auth: apiKey ? 'bearer' : 'none',
+        baseUrl,
+        apiKey,
+        modelId: firstEnabled.id,
+      }),
+    });
+    $('btnTest').disabled = false;
+
+    if (!res.ok || res.data.ok === false) {
+      showNotice($('provNotice'), 'err', `Test failed (${firstEnabled.id}): ${res.data.error || 'unknown error'}`);
+    } else {
+      showNotice($('provNotice'), 'ok', `Test passed (${firstEnabled.id}) in ${res.data.latencyMs || '?'} ms.`);
+    }
+  });
+
+  $('btnSave').addEventListener('click', async () => {
+    if (!fullConfig) {
+      showNotice($('saveNotice'), 'err', 'Config not loaded yet.');
+      return;
+    }
+    const baseUrl = $('baseUrl').value.trim();
+    const apiKey = $('apiKey').value.trim();
+    if (!baseUrl) {
+      showNotice($('saveNotice'), 'err', 'Base URL is required.');
+      return;
+    }
+
+    const models = Array.from(modelMap.values()).map((m) => {
+      const obj = m.raw ? { ...m.raw } : defaultModelObj(m.id, m.name, m.enabled);
+      obj.enabled = !!m.enabled;
+      return obj;
+    });
+
+    const provider = {
+      id: primaryProviderId,
+      name: 'OpenAI Provider',
+      enabled: true,
+      api: 'openai-compatible',
+      baseUrl,
+      auth: apiKey ? 'bearer' : 'none',
+      apiKey,
+      source: 'manual',
+      models,
+    };
+
+    const nextCfg = {
+      ...fullConfig,
+      providers: [provider],
+    };
+
+    $('btnSave').disabled = true;
+    showNotice($('saveNotice'), '', '');
+    const res = await api('/api/config', {
+      method: 'PUT',
+      body: JSON.stringify(nextCfg),
+    });
+    $('btnSave').disabled = false;
+
+    if (!res.ok || res.data.ok === false) {
+      showNotice($('saveNotice'), 'err', res.data.error || 'Save failed.');
+      return;
+    }
+
+    if (res.data.config) {
+      fullConfig = res.data.config;
+    }
+    updateSyncBanner(res.data);
+    const count = models.filter((m) => m.enabled).length;
+    showNotice($('saveNotice'), 'ok', `Saved & synced (${count} model${count === 1 ? '' : 's'} enabled).`);
+  });
+
+  $('btnSync').addEventListener('click', async () => {
+    $('btnSync').disabled = true;
+    const res = await api('/api/antigravity/sync', { method: 'POST', body: '{}' });
+    $('btnSync').disabled = false;
+    if (!res.ok || res.data.ok === false) {
+      showNotice($('saveNotice'), 'err', res.data.error || 'Sync failed.');
+      return;
+    }
+    updateSyncBanner(res.data);
+    showNotice($('saveNotice'), 'ok', 'Synced Antigravity settings.');
+  });
+
+  loadInitial();
+})();
+</script>
+</body>
+</html>
