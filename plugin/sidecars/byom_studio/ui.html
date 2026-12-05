@@ -185,8 +185,13 @@
     gap: 8px;
     padding: 7px 10px;
     border-bottom: 1px solid var(--by-border);
-    cursor: pointer;
+    cursor: default;
     user-select: none;
+  }
+  .model-item .ctx-input {
+    width: 72px;
+    padding: 3px 6px;
+    font-size: 11px;
   }
   .model-item:last-child { border-bottom: none; }
   .model-item:hover { background: var(--by-muted); }
@@ -319,7 +324,9 @@
     el.textContent = msg;
   }
 
-  function defaultModelObj(id, name, enabled) {
+  function defaultModelObj(id, name, enabled, ctx, maxOut) {
+    const c = ctx > 0 ? ctx : 128000;
+    const o = maxOut > 0 ? maxOut : 16384;
     return {
       id: id,
       alias: id,
@@ -332,11 +339,18 @@
         efforts: ['low', 'medium', 'high'],
         defaultLevel: 'medium',
       },
-      contextWindow: 128000,
-      maxTokens: 16384,
-      defaultMaxOut: 8192,
+      contextWindow: c,
+      maxTokens: o,
+      defaultMaxOut: Math.max(4096, Math.floor(o / 2)),
       supportsTools: true,
     };
+  }
+
+  function fmtCtx(n) {
+    if (!n || n <= 0) return '';
+    if (n >= 1048576) return (n / 1048576).toFixed(n % 1048576 ? 1 : 0) + 'M';
+    if (n >= 1000) return Math.round(n / 1000) + 'k';
+    return String(n);
   }
 
   function renderModels() {
@@ -357,7 +371,7 @@
 
     list.innerHTML = '';
     for (const m of items) {
-      const row = document.createElement('label');
+      const row = document.createElement('div');
       row.className = 'model-item';
 
       const cb = document.createElement('input');
@@ -377,12 +391,53 @@
       row.appendChild(cb);
       row.appendChild(spanId);
 
+      const cur = m.raw || {};
+      const ctxVal = cur.contextWindow || m.contextWindow || 0;
+      const outVal = cur.maxTokens || m.maxTokens || 0;
+      const badge = document.createElement('span');
+      badge.className = 'model-meta';
+      badge.textContent = ctxVal ? `${fmtCtx(ctxVal)} ctx` : '';
+      badge.title = outVal ? `max output ${outVal}` : '';
+      row.appendChild(badge);
+
       if (m.name && m.name !== m.id) {
         const spanName = document.createElement('span');
         spanName.className = 'model-meta';
         spanName.textContent = m.name;
         row.appendChild(spanName);
       }
+
+      const spacer = document.createElement('span');
+      spacer.className = 'spacer';
+      row.appendChild(spacer);
+
+      const mkNum = (val, title, onChange) => {
+        const inp = document.createElement('input');
+        inp.type = 'number';
+        inp.min = '0';
+        inp.step = '1024';
+        inp.className = 'ctx-input';
+        inp.title = title;
+        if (val > 0) inp.value = val;
+        inp.placeholder = title.includes('Context') ? 'ctx' : 'out';
+        inp.addEventListener('click', (e) => e.stopPropagation());
+        inp.addEventListener('change', () => {
+          const v = parseInt(inp.value, 10);
+          onChange(isNaN(v) ? 0 : v);
+        });
+        return inp;
+      };
+      row.appendChild(mkNum(ctxVal, 'Context window (tokens)', (v) => {
+        m.contextWindow = v;
+        if (!m.raw) m.raw = defaultModelObj(m.id, m.name, m.enabled);
+        m.raw.contextWindow = v;
+      }));
+      row.appendChild(mkNum(outVal, 'Max output tokens', (v) => {
+        m.maxTokens = v;
+        if (!m.raw) m.raw = defaultModelObj(m.id, m.name, m.enabled);
+        m.raw.maxTokens = v;
+        if (v > 0 && (!m.raw.defaultMaxOut || m.raw.defaultMaxOut > v)) m.raw.defaultMaxOut = v;
+      }));
 
       list.appendChild(row);
     }
@@ -431,6 +486,8 @@
             id: m.id,
             name: m.name || m.id,
             enabled: !!m.enabled,
+            contextWindow: m.contextWindow || 0,
+            maxTokens: m.maxTokens || 0,
             raw: m,
           });
         }
@@ -524,13 +581,20 @@
       if (!id) continue;
       const prev = modelMap.get(id);
       if (prev) {
+        if (!prev.raw) prev.raw = defaultModelObj(id, fm.name || id, prev.enabled);
+        if (fm.contextWindow > 0 && !(prev.raw.contextWindow > 0)) prev.raw.contextWindow = fm.contextWindow;
+        if (fm.maxTokens > 0 && !(prev.raw.maxTokens > 0)) prev.raw.maxTokens = fm.maxTokens;
+        prev.contextWindow = prev.raw.contextWindow || 0;
+        prev.maxTokens = prev.raw.maxTokens || 0;
         nextMap.set(id, prev);
       } else {
         nextMap.set(id, {
           id,
           name: fm.name || id,
           enabled: false,
-          raw: defaultModelObj(id, fm.name || id, false),
+          contextWindow: fm.contextWindow || 0,
+          maxTokens: fm.maxTokens || 0,
+          raw: defaultModelObj(id, fm.name || id, false, fm.contextWindow || 0, fm.maxTokens || 0),
         });
       }
     }

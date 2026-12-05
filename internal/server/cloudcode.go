@@ -721,7 +721,6 @@ func buildCatalogModelEntry(slot string, m config.ModelConfig, cfg config.Config
 		mimeTypes["video/mp4"] = true
 	}
 
-	const hostOutputReserve = 40000
 	maxTok := m.ContextWindow
 	if maxTok <= 0 {
 		maxTok = 200000
@@ -730,9 +729,9 @@ func buildCatalogModelEntry(slot string, m config.ModelConfig, cfg config.Config
 	if maxOut <= 0 {
 		maxOut = 65536
 	}
-	// Antigravity compacts at maxTokens - max(maxOutputTokens, 40000), so pad
-	// catalog maxTokens by that reserve to avoid premature compaction.
-	catalogMaxTok := maxTok + max(maxOut, hostOutputReserve)
+	// Advertise true upstream context so Antigravity compact hook triggers on time.
+	// ponytail: no reserve padding; add only if host premature-compacts (ceiling: catalogMaxTok=maxTok+max(maxOut,40000)).
+	catalogMaxTok := maxTok
 
 	modelURL := "gemini-api://" + m.ID
 	if m.Reasoning && effortSuffix != "" {

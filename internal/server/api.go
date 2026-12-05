@@ -423,9 +423,22 @@ func (s *Server) handleDiscoverModels(w http.ResponseWriter, r *http.Request) {
 		ContextWindow int    `json:"contextWindow,omitempty"`
 		MaxTokens     int    `json:"maxTokens,omitempty"`
 	}
+	type discoveredCaps struct {
+		ContextWindow int `json:"contextWindow"`
+		MaxOutput     int `json:"maxOutput"`
+		MaxTokens     int `json:"maxTokens"`
+	}
+	pickInt := func(vals ...int) int {
+		for _, v := range vals {
+			if v > 0 {
+				return v
+			}
+		}
+		return 0
+	}
 	isGoogleAI := strings.Contains(strings.ToLower(prov.BaseURL), "generativelanguage.googleapis.com")
-	enrichDiscovered := func(id, name string) discoveredModel {
-		dm := discoveredModel{ID: id, Name: name}
+	enrichDiscovered := func(id, name string, ctx, maxOut int) discoveredModel {
+		dm := discoveredModel{ID: id, Name: name, ContextWindow: ctx, MaxTokens: maxOut}
 		if isGoogleAI {
 			low := strings.ToLower(id)
 			isNonChat := strings.Contains(low, "embedding") || strings.Contains(low, "imagen") ||
@@ -433,17 +446,26 @@ func (s *Server) handleDiscoverModels(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(low, "gemini") && !isNonChat {
 				r := true
 				dm.Reasoning = &r
-				dm.ContextWindow = 1000000
-				dm.MaxTokens = 65536
+				if dm.ContextWindow <= 0 {
+					dm.ContextWindow = 1000000
+				}
+				if dm.MaxTokens <= 0 {
+					dm.MaxTokens = 65536
+				}
 			}
 		}
 		return dm
 	}
 	var parsed struct {
 		Data []struct {
-			ID          string `json:"id"`
-			DisplayName string `json:"display_name"`
-			Name        string `json:"name"`
+			ID          string         `json:"id"`
+			DisplayName string         `json:"display_name"`
+			Name        string         `json:"name"`
+			Ctx         int            `json:"context_length"`
+			CtxWin      int            `json:"contextWindow"`
+			MaxComp     int            `json:"max_completion_tokens"`
+			MaxOut      int            `json:"maxOutput"`
+			Caps        discoveredCaps `json:"capabilities"`
 		} `json:"data"`
 		Models []struct {
 			ID   string `json:"id"`
@@ -470,7 +492,9 @@ func (s *Server) handleDiscoverModels(w http.ResponseWriter, r *http.Request) {
 		if name == "" {
 			name = id
 		}
-		out = append(out, enrichDiscovered(id, name))
+		ctx := pickInt(m.Ctx, m.CtxWin, m.Caps.ContextWindow)
+		maxOut := pickInt(m.MaxComp, m.MaxOut, m.Caps.MaxOutput, m.Caps.MaxTokens)
+		out = append(out, enrichDiscovered(id, name, ctx, maxOut))
 	}
 	for _, m := range parsed.Models {
 		id := strings.TrimSpace(m.ID)
@@ -485,7 +509,7 @@ func (s *Server) handleDiscoverModels(w http.ResponseWriter, r *http.Request) {
 		if name == "" {
 			name = id
 		}
-		out = append(out, enrichDiscovered(id, name))
+		out = append(out, enrichDiscovered(id, name, 0, 0))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":       true,

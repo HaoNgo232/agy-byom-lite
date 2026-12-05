@@ -340,7 +340,7 @@ func TestDiscoverModelsDraftProbeAndSyncSave(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/models":
-			_, _ = io.WriteString(w, `{"data":[{"id":"gpt-4.1","name":"GPT 4.1"},{"id":"o4-mini"}]}`)
+			_, _ = io.WriteString(w, `{"data":[{"id":"gpt-4.1","name":"GPT 4.1","context_length":200000,"max_completion_tokens":32768},{"id":"o4-mini","capabilities":{"contextWindow":128000,"maxOutput":16384}}]}`)
 		case "/v1/chat/completions":
 			_, _ = io.WriteString(w, `{"id":"chatcmpl-1","choices":[{"message":{"role":"assistant","content":"OK"}}],"usage":{"prompt_tokens":5,"completion_tokens":2}}`)
 		default:
@@ -372,14 +372,22 @@ func TestDiscoverModelsDraftProbeAndSyncSave(t *testing.T) {
 	var discOut struct {
 		OK     bool `json:"ok"`
 		Models []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
+			ID            string `json:"id"`
+			Name          string `json:"name"`
+			ContextWindow int    `json:"contextWindow"`
+			MaxTokens     int    `json:"maxTokens"`
 		} `json:"models"`
 	}
 	_ = json.NewDecoder(discRes.Body).Decode(&discOut)
 	discRes.Body.Close()
 	if !discOut.OK || len(discOut.Models) != 2 || discOut.Models[0].ID != "gpt-4.1" {
 		t.Fatalf("unexpected discover response: %+v", discOut)
+	}
+	if discOut.Models[0].ContextWindow != 200000 || discOut.Models[0].MaxTokens != 32768 {
+		t.Fatalf("expected contextWindow=200000 maxTokens=32768, got %+v", discOut.Models[0])
+	}
+	if discOut.Models[1].ContextWindow != 128000 || discOut.Models[1].MaxTokens != 16384 {
+		t.Fatalf("expected capabilities fallback 128000/16384, got %+v", discOut.Models[1])
 	}
 
 	// 2. Discover rejects SSRF metadata host
@@ -924,5 +932,19 @@ func TestHandleGeminiProxyPassthroughRealGoogleKey(t *testing.T) {
 	}
 	if upstreamKeyHeader != "AIzaSyRealUserGoogleKey123" || upstreamAuthHeader != "" {
 		t.Fatalf("unexpected upstream headers key=%q auth=%q", upstreamKeyHeader, upstreamAuthHeader)
+	}
+}
+
+func TestBuildCatalogModelEntryUsesExactContextWindow(t *testing.T) {
+	entry := buildCatalogModelEntry("slot-1", config.ModelConfig{
+		ID:            "ocg/deepseek-v4.1-flash",
+		ContextWindow: 128000,
+		MaxTokens:     16384,
+	}, config.Config{}, "DeepSeek", "", 0)
+	if got := entry["maxTokens"]; got != 128000 {
+		t.Fatalf("expected exact maxTokens=128000 without reserve padding, got %v", got)
+	}
+	if got := entry["maxOutputTokens"]; got != 16384 {
+		t.Fatalf("expected maxOutputTokens=16384, got %v", got)
 	}
 }

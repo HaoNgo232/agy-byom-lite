@@ -135,15 +135,38 @@ func cmdLiteSetup(args []string) error {
 	wantSet := parseCSVSet(*modelsCSV)
 	modelList := make([]config.ModelConfig, 0, len(fetched)+len(wantSet))
 	seen := make(map[string]bool)
+	fetchedByID := make(map[string]remoteModel, len(fetched))
+	for _, fm := range fetched {
+		fetchedByID[fm.ID] = fm
+	}
+	resolveCtx := func(id string) (int, int) {
+		if fm, ok := fetchedByID[id]; ok && fm.ContextWindow > 0 {
+			ctx := fm.ContextWindow
+			out := fm.MaxTokens
+			if *ctxWin != 128000 {
+				ctx = *ctxWin
+			}
+			if *maxOut != 16384 {
+				out = *maxOut
+			}
+			if out <= 0 {
+				out = 16384
+			}
+			return ctx, out
+		}
+		return *ctxWin, *maxOut
+	}
 
-	for _, id := range fetched {
-		seen[id] = true
-		enabled := *enableAll || wantSet[id]
-		modelList = append(modelList, newLiteModel(id, enabled, *ctxWin, *maxOut))
+	for _, fm := range fetched {
+		seen[fm.ID] = true
+		enabled := *enableAll || wantSet[fm.ID]
+		c, o := resolveCtx(fm.ID)
+		modelList = append(modelList, newLiteModel(fm.ID, enabled, c, o))
 	}
 	for id := range wantSet {
 		if !seen[id] {
-			modelList = append(modelList, newLiteModel(id, true, *ctxWin, *maxOut))
+			c, o := resolveCtx(id)
+			modelList = append(modelList, newLiteModel(id, true, c, o))
 		}
 	}
 
@@ -305,7 +328,30 @@ func parseCSVSet(csv string) map[string]bool {
 	return out
 }
 
-func fetchRemoteModelIDs(baseURL, apiKey string) ([]string, error) {
+type remoteModel struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	ContextWindow int    `json:"contextWindow"`
+	MaxTokens     int    `json:"maxTokens"`
+	Capabilities  struct {
+		ContextWindow int `json:"contextWindow"`
+		MaxOutput     int `json:"maxOutput"`
+		MaxTokens     int `json:"maxTokens"`
+	} `json:"capabilities"`
+	CtxLen int `json:"context_length"`
+	MaxComp int `json:"max_completion_tokens"`
+}
+
+func pickRemoteInt(vals ...int) int {
+	for _, v := range vals {
+		if v > 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+func fetchRemoteModelIDs(baseURL, apiKey string) ([]remoteModel, error) {
 	u := strings.TrimRight(baseURL, "/")
 	if !strings.HasSuffix(u, "/models") {
 		if strings.HasSuffix(u, "/v1") {
@@ -332,18 +378,19 @@ func fetchRemoteModelIDs(baseURL, apiKey string) ([]string, error) {
 		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	var parsed struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
+		Data []remoteModel `json:"data"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return nil, err
 	}
-	ids := make([]string, 0, len(parsed.Data))
+	out := make([]remoteModel, 0, len(parsed.Data))
 	for _, item := range parsed.Data {
-		if item.ID != "" {
-			ids = append(ids, item.ID)
+		if strings.TrimSpace(item.ID) == "" {
+			continue
 		}
+		item.ContextWindow = pickRemoteInt(item.CtxLen, item.ContextWindow, item.Capabilities.ContextWindow)
+		item.MaxTokens = pickRemoteInt(item.MaxComp, item.MaxTokens, item.Capabilities.MaxOutput, item.Capabilities.MaxTokens)
+		out = append(out, item)
 	}
-	return ids, nil
+	return out, nil
 }
