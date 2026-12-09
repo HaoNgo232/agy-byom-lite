@@ -998,6 +998,22 @@ func applyProviderAuth(req *http.Request, p config.ProviderConfig) {
 			req.Header.Set("x-api-key", key)
 		}
 	}
+	if isOpenCodeGoBaseURL(p.BaseURL) && req.Header.Get("x-opencode-session") == "" {
+		req.Header.Set("x-opencode-session", derivePromptCacheKey(p.ID, p.BaseURL))
+	}
+}
+
+func isOpenCodeGoBaseURL(baseURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "opencode.ai" && !strings.HasSuffix(host, ".opencode.ai") {
+		return false
+	}
+	path := strings.ToLower(strings.TrimRight(u.Path, "/"))
+	return strings.Contains(path, "/inference/go") || strings.Contains(path, "/zen/go")
 }
 
 func redactProviderSecrets(input string, p config.ProviderConfig) string {

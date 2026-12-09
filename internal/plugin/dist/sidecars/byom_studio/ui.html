@@ -442,8 +442,13 @@
 
   let fullConfig = null;
   let primaryProviderId = 'openai-1';
+  let activeBaseUrl = '';
   // Map of id -> { id, name, enabled, raw }
   let modelMap = new Map();
+
+  function normalizeBaseUrl(u) {
+    return (u || '').trim().replace(/\/+$/, '').toLowerCase();
+  }
 
   async function api(path, opts) {
     const res = await window.sidecar.fetch(path, {
@@ -625,6 +630,7 @@
       if (first) {
         primaryProviderId = first.id || 'openai-1';
         $('baseUrl').value = first.baseUrl || '';
+        activeBaseUrl = normalizeBaseUrl(first.baseUrl || '');
         $('apiKey').value = first.apiKey || '';
         $('provBadge').textContent = `ID: ${primaryProviderId}`;
         modelMap.clear();
@@ -727,11 +733,13 @@
     }
 
     const fetched = Array.isArray(res.data.models) ? res.data.models : [];
+    const normalizedBase = normalizeBaseUrl(baseUrl);
+    const isNewProvider = activeBaseUrl !== '' && normalizedBase !== activeBaseUrl;
     const nextMap = new Map();
     for (const fm of fetched) {
       const id = fm.id;
       if (!id) continue;
-      const prev = modelMap.get(id);
+      const prev = isNewProvider ? null : modelMap.get(id);
       if (prev) {
         if (!prev.raw) prev.raw = defaultModelObj(id, fm.name || id, prev.enabled);
         const isDefault = (!prev.raw.contextWindow || prev.raw.contextWindow === 128000) && (!prev.raw.maxTokens || prev.raw.maxTokens === 16384);
@@ -754,13 +762,15 @@
         });
       }
     }
-    // Keep any already-enabled or customized models even if absent from /v1/models
-    for (const [id, prev] of modelMap.entries()) {
-      const customized = prev.raw && ((prev.raw.contextWindow > 0 && prev.raw.contextWindow !== 128000) || (prev.raw.maxTokens > 0 && prev.raw.maxTokens !== 16384));
-      if ((prev.enabled || customized) && !nextMap.has(id)) {
-        nextMap.set(id, prev);
+    if (!isNewProvider) {
+      // Keep any currently-enabled models even if absent from /v1/models
+      for (const [id, prev] of modelMap.entries()) {
+        if (prev.enabled && !nextMap.has(id)) {
+          nextMap.set(id, prev);
+        }
       }
     }
+    activeBaseUrl = normalizedBase;
     modelMap = nextMap;
     renderModels();
     await saveConfig(true);
@@ -862,6 +872,7 @@
     if (res.data.config) {
       fullConfig = res.data.config;
     }
+    activeBaseUrl = normalizeBaseUrl(baseUrl);
     updateSyncBanner(res.data);
     const count = models.filter((m) => m.enabled).length;
     showNotice($('saveNotice'), 'ok', `${silent ? 'Auto-saved' : 'Saved'} & synced (${count} model${count === 1 ? '' : 's'} enabled).`);

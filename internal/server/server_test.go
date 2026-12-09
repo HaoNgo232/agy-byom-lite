@@ -948,3 +948,39 @@ func TestBuildCatalogModelEntryUsesExactContextWindow(t *testing.T) {
 		t.Fatalf("expected maxOutputTokens=16384, got %v", got)
 	}
 }
+
+func TestApplyProviderAuthOpenCodeGoSessionHeader(t *testing.T) {
+	reqGo, _ := http.NewRequest(http.MethodPost, "https://opencode.ai/inference/go/v1/chat/completions", nil)
+	applyProviderAuth(reqGo, config.ProviderConfig{
+		ID:       "openai-1",
+		BaseURL:  "https://opencode.ai/inference/go/v1",
+		AuthType: "bearer",
+		APIKey:   config.NewSecret("sk-test"),
+	})
+	sess := reqGo.Header.Get("x-opencode-session")
+	if sess == "" {
+		t.Fatal("expected x-opencode-session header for OpenCode Go URL")
+	}
+	if reqGo.Header.Get("Authorization") != "Bearer sk-test" {
+		t.Fatalf("unexpected Authorization: %q", reqGo.Header.Get("Authorization"))
+	}
+
+	reqCustom, _ := http.NewRequest(http.MethodPost, "https://opencode.ai/inference/go/v1/chat/completions", nil)
+	applyProviderAuth(reqCustom, config.ProviderConfig{
+		ID:            "openai-1",
+		BaseURL:       "https://opencode.ai/inference/go/v1",
+		CustomHeaders: map[string]string{"x-opencode-session": "custom-sess-123"},
+	})
+	if got := reqCustom.Header.Get("x-opencode-session"); got != "custom-sess-123" {
+		t.Fatalf("expected custom x-opencode-session to be preserved, got %q", got)
+	}
+
+	reqOther, _ := http.NewRequest(http.MethodPost, "http://localhost:20128/v1/chat/completions", nil)
+	applyProviderAuth(reqOther, config.ProviderConfig{
+		ID:      "openai-1",
+		BaseURL: "http://localhost:20128/v1",
+	})
+	if got := reqOther.Header.Get("x-opencode-session"); got != "" {
+		t.Fatalf("did not expect x-opencode-session for non-OpenCode Go URL, got %q", got)
+	}
+}
