@@ -49,9 +49,9 @@ func newBreakerProbeServer(t *testing.T, upstream func(w http.ResponseWriter, r 
 		ID:       "probe-prov",
 		Name:     "Probe Provider",
 		Enabled:  true,
-		API:      "anthropic-messages",
+		API:      "openai-compatible",
 		BaseURL:  mock.URL,
-		AuthType: "apiKey",
+		AuthType: "bearer",
 		APIKey:   config.NewSecret("sk-breaker-test"),
 		Models: []config.ModelConfig{{
 			ID:            breakerProbeTestModel,
@@ -175,7 +175,7 @@ func TestHalfOpenProbeReleasedAfterClientCancel(t *testing.T) {
 	}
 }
 
-// Regression for H1 on the Anthropic streaming path: headers are committed to
+// Regression for H1 on the OpenAI streaming path: headers are committed to
 // the client, then the client disconnects mid-stream (errStreamCommitted +
 // context.Canceled). The probe slot must still be released.
 func TestHalfOpenProbeReleasedAfterStreamClientCancel(t *testing.T) {
@@ -183,11 +183,8 @@ func TestHalfOpenProbeReleasedAfterStreamClientCancel(t *testing.T) {
 	srv := newBreakerProbeServer(t, func(w http.ResponseWriter, r *http.Request, release <-chan struct{}) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
-		_, _ = fmt.Fprint(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":1}}}\n\n")
-		// Second event carries a text delta: the gateway only writes to the
-		// client on content chunks, so this guarantees the stream is committed
-		// to the client before we cancel.
-		_, _ = fmt.Fprint(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n")
+		// Emit a text delta so the gateway commits the stream before we cancel.
+		_, _ = fmt.Fprint(w, "data: {\"id\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n")
 		w.(http.Flusher).Flush()
 		select {
 		case started <- struct{}{}:

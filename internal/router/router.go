@@ -112,7 +112,7 @@ func Resolve(cfg config.Config, requestedModel string, sig protocol.RequestSigna
 					continue
 				}
 				for _, m := range p.Models {
-					if m.Enabled {
+					if m.Enabled && !m.Hidden {
 						t := ResolvedTarget{
 							Provider: p,
 							Model:    m,
@@ -170,7 +170,7 @@ func Resolve(cfg config.Config, requestedModel string, sig protocol.RequestSigna
 				continue
 			}
 			for _, m := range p.Models {
-				if !m.Enabled {
+				if !m.Enabled || m.Hidden {
 					continue
 				}
 				ref := p.ID + "/" + m.ID
@@ -363,8 +363,6 @@ func isBackgroundUtilityRequest(reqModel string, sig protocol.RequestSignals) bo
 		"generate a short title",
 		"generate a concise title",
 		"conversation title",
-		"summarize the conversation",
-		"compact summary",
 		"title for this chat",
 		"3-5 words title",
 	}

@@ -15,9 +15,7 @@ const studioPrelude = `<script>
 (function () {
   const exact = {
     '/api/test': '/api/v1/providers/test',
-    '/api/test-tools': '/api/v1/providers/test-tools',
     '/api/models': '/api/v1/providers/models',
-    '/api/detect-local': '/api/v1/providers/detect-local',
   };
   const mapPath = (path, method) => {
     if (typeof path !== 'string' || !path.startsWith('/api/')) return path;

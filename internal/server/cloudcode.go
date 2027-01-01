@@ -21,6 +21,16 @@ const (
 	cloudCodeDailyUpstream = "https://daily-cloudcode-pa.googleapis.com"
 	cloudCodeProdUpstream  = "https://cloudcode-pa.googleapis.com"
 	aiCodeDefaultUpstream  = "https://aicode.googleapis.com"
+
+	byomCatalogSlotStart     = 334
+	byomCatalogSlotLowEnd    = 399
+	byomCatalogSlotHighStart = 738
+	byomCatalogSlotHighEnd   = 1650
+	maxBYOMCatalogSlots      = (byomCatalogSlotLowEnd - byomCatalogSlotStart + 1) + (byomCatalogSlotHighEnd - byomCatalogSlotHighStart + 1)
+
+	passthroughBufferLimit  int64 = 256 << 20
+	sanitizeMaxRequestBytes int64 = 256 << 20
+	sanitizeParseMaxBytes         = 32 << 20
 )
 
 type cloudCodeClient struct {
@@ -108,38 +118,55 @@ func isCloudCodeGenerationRequest(r *http.Request) bool {
 
 // sanitizeCloudCodeRequestBody strips only signatures that this proxy itself
 // encoded. All parse/decompression failures fail open and preserve the input.
-func sanitizeCloudCodeRequestBody(raw []byte, contentEncoding string) (out []byte, strippedEncoding bool, modified bool) {
+// tooLarge reports a gzip body that expands past sanitizeMaxRequestBytes and so
+// was not inspected.
+func sanitizeCloudCodeRequestBody(raw []byte, contentEncoding string) (out []byte, strippedEncoding, modified, tooLarge bool) {
 	isGzip := strings.EqualFold(strings.TrimSpace(contentEncoding), "gzip")
 	if !isGzip && !bytes.Contains(raw, []byte("thoughtSignature")) && !bytes.Contains(raw, []byte("thought_signature")) {
-		return raw, false, false
+		return raw, false, false, false
 	}
 
 	decoded := raw
 	if isGzip {
 		gz, err := gzip.NewReader(bytes.NewReader(raw))
 		if err != nil {
-			return raw, false, false
+			return raw, false, false, false
 		}
-		const maxRequestBytes = 32 << 20
-		decoded, err = io.ReadAll(io.LimitReader(gz, maxRequestBytes+1))
+		decoded, err = io.ReadAll(io.LimitReader(gz, sanitizeMaxRequestBytes+1))
 		closeErr := gz.Close()
-		if err != nil || closeErr != nil || len(decoded) > maxRequestBytes {
-			return raw, false, false
+		if int64(len(decoded)) > sanitizeMaxRequestBytes {
+			return raw, false, false, true
 		}
+		if err != nil || closeErr != nil {
+			return raw, false, false, false
+		}
+	}
+
+	if !bytes.Contains(decoded, []byte("thoughtSignature")) && !bytes.Contains(decoded, []byte("thought_signature")) {
+		return raw, false, false, false
+	}
+	if len(decoded) > sanitizeParseMaxBytes {
+		scrubber := newSignatureScrubReader(bytes.NewReader(decoded))
+		var scrubbed bytes.Buffer
+		scrubbed.Grow(len(decoded) + signatureScrubWindow)
+		if _, err := scrubbed.ReadFrom(scrubber); err != nil || !scrubber.modified {
+			return raw, false, false, false
+		}
+		return scrubbed.Bytes(), isGzip, true, false
 	}
 
 	var doc any
 	if err := json.Unmarshal(decoded, &doc); err != nil {
-		return raw, false, false
+		return raw, false, false, false
 	}
 	if !sanitizeCloudCodeValue(doc) {
-		return raw, false, false
+		return raw, false, false, false
 	}
 	out, err := json.Marshal(doc)
 	if err != nil {
-		return raw, false, false
+		return raw, false, false, false
 	}
-	return out, isGzip, true
+	return out, isGzip, true, false
 }
 
 func sanitizeCloudCodeValue(value any) bool {
@@ -236,7 +263,9 @@ func (s *Server) proxyUpstreamAndMutateJSON(
 	}
 
 	var doc map[string]any
-	if err := json.Unmarshal(rawBody, &doc); err != nil {
+	// A JSON "null" decodes without error into a nil map, which mutate cannot write to.
+	if err := json.Unmarshal(rawBody, &doc); err != nil || doc == nil {
+		log.Printf("[cloudcode] warning: %s answered 200 without a JSON object (content-type %q, %d bytes); forwarded unchanged, no BYOM entries added", r.URL.Path, resp.Header.Get("Content-Type"), len(rawBody))
 		copyResponseHeaders(w.Header(), resp.Header, true)
 		w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
 		w.WriteHeader(http.StatusOK)
@@ -258,16 +287,18 @@ func (s *Server) proxyUpstreamAndMutateJSON(
 }
 
 func (s *Server) handleUpstreamPassthrough(w http.ResponseWriter, r *http.Request, upstreams []string, trackPreferred bool) {
-	reqBody, err := io.ReadAll(io.LimitReader(r.Body, 32<<20))
+	reqBody, err := io.ReadAll(io.LimitReader(r.Body, passthroughBufferLimit+1))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to read request"})
 		return
 	}
 
 	forwardRequest := r
-	if isCloudCodeGenerationRequest(r) {
-		var strippedEncoding bool
-		reqBody, strippedEncoding, _ = sanitizeCloudCodeRequestBody(reqBody, r.Header.Get("Content-Encoding"))
+	generation := isCloudCodeGenerationRequest(r)
+	stream := int64(len(reqBody)) > passthroughBufferLimit
+	if generation && !stream {
+		sanitized, strippedEncoding, _, tooLarge := sanitizeCloudCodeRequestBody(reqBody, r.Header.Get("Content-Encoding"))
+		reqBody, stream = sanitized, tooLarge
 		if strippedEncoding {
 			forwardRequest = r.Clone(r.Context())
 			forwardRequest.Header = r.Header.Clone()
@@ -275,7 +306,21 @@ func (s *Server) handleUpstreamPassthrough(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	resp, usedUpstream, err := s.doUpstreamRequest(forwardRequest, upstreams, reqBody, true)
+	var resp *http.Response
+	var usedUpstream string
+	if stream {
+		var streamBody io.Reader = io.MultiReader(bytes.NewReader(reqBody), r.Body)
+		if generation {
+			forwardRequest, streamBody, err = scrubbedStreamRequest(r, streamBody)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid gzip request body"})
+				return
+			}
+		}
+		resp, usedUpstream, err = s.doUpstreamStreamRequest(forwardRequest, upstreams, streamBody, true)
+	} else {
+		resp, usedUpstream, err = s.doUpstreamRequest(forwardRequest, upstreams, reqBody, true)
+	}
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "upstream error: " + err.Error()})
 		return
@@ -305,6 +350,46 @@ func (s *Server) handleUpstreamPassthrough(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+}
+
+func scrubbedStreamRequest(r *http.Request, body io.Reader) (*http.Request, io.Reader, error) {
+	switch strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding"))) {
+	case "", "identity":
+	case "gzip":
+		gz, err := gzip.NewReader(body)
+		if err != nil {
+			return nil, nil, err
+		}
+		body = gz
+	default:
+		return r, body, nil
+	}
+	forward := r.Clone(r.Context())
+	forward.Header = r.Header.Clone()
+	forward.Header.Del("Content-Encoding")
+	forward.ContentLength = -1
+	return forward, newSignatureScrubReader(body), nil
+}
+
+func (s *Server) doUpstreamStreamRequest(r *http.Request, upstreams []string, body io.Reader, preserveEncoding bool) (*http.Response, string, error) {
+	if len(upstreams) == 0 {
+		return nil, "", http.ErrNoLocation
+	}
+	base := upstreams[0]
+	targetURL := base + r.URL.RequestURI()
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL, body)
+	if err != nil {
+		return nil, "", err
+	}
+	if r.ContentLength > 0 {
+		req.ContentLength = r.ContentLength
+	}
+	copyForwardHeaders(req.Header, r.Header, preserveEncoding)
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	return resp, base, nil
 }
 
 func (s *Server) doUpstreamRequest(r *http.Request, upstreams []string, body []byte, preserveEncoding bool) (*http.Response, string, error) {
@@ -361,7 +446,7 @@ func InjectBYOMModelsIntoCatalog(doc map[string]any, cfg config.Config) {
 		doc["models"] = modelsMap
 	}
 
-	// Find unused MODEL_PLACEHOLDER_M334..M365 enum slots
+	// Find unused MODEL_PLACEHOLDER_M334..M399 and M738..M1650 enum slots (979 total)
 	usedSlots := map[string]bool{}
 	for _, v := range modelsMap {
 		if m, ok := v.(map[string]any); ok {
@@ -370,15 +455,24 @@ func InjectBYOMModelsIntoCatalog(doc map[string]any, cfg config.Config) {
 			}
 		}
 	}
-	nextSlot := 334
+	nextSlot := byomCatalogSlotStart
+	warnedSlotsFull := false
 	allocSlot := func() string {
-		for nextSlot <= 365 {
+		for nextSlot <= byomCatalogSlotHighEnd {
+			if nextSlot == byomCatalogSlotLowEnd+1 {
+				nextSlot = byomCatalogSlotHighStart
+			}
 			s := fmt.Sprintf("MODEL_PLACEHOLDER_M%d", nextSlot)
 			nextSlot++
 			if !usedSlots[s] {
 				usedSlots[s] = true
 				return s
 			}
+		}
+		if !warnedSlotsFull {
+			warnedSlotsFull = true
+			log.Printf("[cloudcode] warning: exhausted %d catalog placeholder slots (M%d..M%d, M%d..M%d); remaining BYOM models skipped",
+				maxBYOMCatalogSlots, byomCatalogSlotStart, byomCatalogSlotLowEnd, byomCatalogSlotHighStart, byomCatalogSlotHighEnd)
 		}
 		return ""
 	}

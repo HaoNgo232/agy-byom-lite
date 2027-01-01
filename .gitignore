@@ -5,6 +5,7 @@
 *.exe
 *.out
 *.test
+cmd/agy-byom/rsrc_*.syso
 
 # OS & editor files
 .DS_Store

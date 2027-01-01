@@ -9,17 +9,13 @@ import (
 )
 
 var allowedAPITypes = map[string]bool{
-	"anthropic-messages": true,
-	"openai-compatible":  true,
-	"openai-responses":   true,
-	"kiro":               true, // Kiro subscription (CodeWhisperer) via kiro-cli/IDE sign-in or ksk_ key
+	"openai-compatible": true,
 }
 
 var allowedAuthTypes = map[string]bool{
-	"apiKey":        true,
-	"bearer":        true,
-	"none":          true,
-	"chatgpt-oauth": true,
+	"bearer": true,
+	"apiKey": true,
+	"none":   true,
 }
 
 // ValidateConfig checks all structural and security invariants before persisting.
@@ -32,6 +28,10 @@ func ValidateConfig(cfg *Config) error {
 	}
 	if cfg.Server.Port < 1024 || cfg.Server.Port > 65535 {
 		return fmt.Errorf("server.port must be between 1024 and 65535 (got %d)", cfg.Server.Port)
+	}
+
+	if len(cfg.Providers) > 1 {
+		return errors.New("agy-byom-lite supports at most 1 provider")
 	}
 
 	seenProviders := make(map[string]bool)
@@ -51,44 +51,21 @@ func ValidateConfig(cfg *Config) error {
 		seenProviders[p.ID] = true
 
 		if p.API == "" {
-			p.API = "anthropic-messages"
+			p.API = "openai-compatible"
 		}
 		if !allowedAPITypes[p.API] {
 			return fmt.Errorf("provider %q: unsupported api type %q", p.ID, p.API)
 		}
-		if p.AuthType == "siwc" {
-			p.AuthType = "chatgpt-oauth"
-		}
 		if p.AuthType == "" {
-			if p.API == "openai-compatible" || p.API == "openai-responses" {
-				p.AuthType = "bearer"
-			} else {
-				p.AuthType = "apiKey"
-			}
+			p.AuthType = "bearer"
 		}
 		if !allowedAuthTypes[p.AuthType] {
 			return fmt.Errorf("provider %q: unsupported auth type %q", p.ID, p.AuthType)
 		}
-		if p.API == "kiro" {
-			// Kiro authenticates with the sign-in kiro-cli/IDE already holds,
-			// or with an optional ksk_ API key; there is no user-entered URL.
-			if p.AuthType == "" || p.AuthType == "apiKey" {
-				p.AuthType = "none"
-			}
-			if strings.TrimSpace(p.BaseURL) == "" {
-				p.BaseURL = "https://kiro.dev"
-			}
-		}
-		if p.AuthType == "chatgpt-oauth" {
-			p.API = "openai-responses"
-			if strings.TrimSpace(p.BaseURL) == "" {
-				p.BaseURL = "https://api.openai.com/v1"
-			}
-		}
 		if err := ValidateUpstreamURL(p.BaseURL, cfg.Server.AllowInsecureLAN); err != nil {
 			return fmt.Errorf("provider %q: %w", p.ID, err)
 		}
-		if p.Enabled && p.AuthType != "none" && p.AuthType != "chatgpt-oauth" && p.APIKey.IsEmpty() {
+		if p.Enabled && p.AuthType != "none" && p.APIKey.IsEmpty() {
 			return fmt.Errorf("provider %q: apiKey is required when enabled", p.ID)
 		}
 
@@ -106,7 +83,7 @@ func ValidateConfig(cfg *Config) error {
 			}
 			seenAliases[m.Alias] = true
 			if len(m.Inputs) == 0 {
-				m.Inputs = []string{"text"}
+				m.Inputs = []string{"text", "image"}
 			}
 			if m.ContextWindow <= 0 {
 				m.ContextWindow = 200000

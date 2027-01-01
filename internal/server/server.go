@@ -6,34 +6,30 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"agy-byom/internal/auth"
+	"agy-byom/internal/antigravity"
 	"agy-byom/internal/config"
 	"agy-byom/internal/router"
 	"agy-byom/internal/telemetry"
 )
 
 type Server struct {
-	store      *config.Store
-	guard      *router.Guard
-	telemetry  *telemetry.Store
-	cloudCode  *cloudCodeClient
-	siwc       *auth.SIWCManager
-	kiroSignIn *auth.KiroSignIn
-	kiroUsage  struct {
-		sync.Mutex
-		at   time.Time
-		acct auth.KiroAccount
-		ok   bool
-	}
+	store             *config.Store
+	guard             *router.Guard
+	telemetry         *telemetry.Store
+	cloudCode         *cloudCodeClient
 	geminiUpstreamURL string // defaults to https://generativelanguage.googleapis.com; overridable in tests
-	httpClient        *http.Client
-	startedAt         time.Time
-	mux               *http.ServeMux
+	httpClient           *http.Client
+	startedAt            time.Time
+	shutdownMu           sync.RWMutex
+	onShutdown           func()
+	antigravityStatusFn  func(gatewayStartedAt time.Time, envActive bool) antigravity.AntigravityRuntimeStatus
+	antigravityRestartFn func(cfg config.Config) error
+	winEnvActiveFn       func(cfg config.Config) bool
+	mux                  *http.ServeMux
 }
 
 func New(store *config.Store, tel *telemetry.Store) *Server {
@@ -43,13 +39,16 @@ func New(store *config.Store, tel *telemetry.Store) *Server {
 		headerTimeout = 120 * time.Second
 	}
 	s := &Server{
-		store:             store,
-		guard:             router.NewGuard(cfg.Guardrails),
-		telemetry:         tel,
-		cloudCode:         newCloudCodeClient(),
-		geminiUpstreamURL: "https://generativelanguage.googleapis.com",
-		startedAt:         time.Now().UTC(),
-		mux:               http.NewServeMux(),
+		store:                store,
+		guard:                router.NewGuard(cfg.Guardrails),
+		telemetry:            tel,
+		cloudCode:            newCloudCodeClient(),
+		geminiUpstreamURL:    "https://generativelanguage.googleapis.com",
+		startedAt:            time.Now().UTC(),
+		antigravityStatusFn:  antigravity.GetAntigravityRuntimeStatus,
+		antigravityRestartFn: antigravity.RestartAntigravity,
+		winEnvActiveFn:       antigravity.IsWindowsUserEnvActive,
+		mux:                  http.NewServeMux(),
 	}
 	s.httpClient = &http.Client{
 		// Timeout=0 so long streaming responses are never killed mid-stream;
@@ -82,6 +81,7 @@ func New(store *config.Store, tel *telemetry.Store) *Server {
 					req.Header.Del("Authorization")
 					req.Header.Del("x-api-key")
 					req.Header.Del("Cookie")
+					req.Header.Del(openCodeGoSessionHeader)
 					for k := range req.Header {
 						lk := strings.ToLower(k)
 						if strings.Contains(lk, "key") || strings.Contains(lk, "token") || strings.Contains(lk, "auth") || strings.Contains(lk, "secret") {
@@ -98,17 +98,14 @@ func New(store *config.Store, tel *telemetry.Store) *Server {
 		s.guard.UpdateConfig(next.Guardrails)
 	})
 
-	accountsPath := auth.DefaultChatGPTAccountsPath(filepath.Dir(store.Path()))
-	s.siwc = auth.NewSIWCManager(accountsPath, s.httpClient)
-	auth.SetKiroAccountPath(filepath.Join(filepath.Dir(store.Path()), "kiro", "kiro-auth-token.json"))
-	s.kiroSignIn = auth.NewKiroSignIn()
-
 	s.registerRoutes()
 	return s
 }
 
-func (s *Server) SIWC() *auth.SIWCManager {
-	return s.siwc
+func (s *Server) SetShutdownFunc(fn func()) {
+	s.shutdownMu.Lock()
+	s.onShutdown = fn
+	s.shutdownMu.Unlock()
 }
 
 func (s *Server) Handler() http.Handler {
@@ -150,42 +147,11 @@ func (s *Server) registerRoutes() {
 		}
 	}))
 	s.mux.HandleFunc("/api/v1/providers/test", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleTestProvider)))
-	s.mux.HandleFunc("/api/v1/providers/test-tools", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleTestTools)))
 	s.mux.HandleFunc("/api/v1/providers/models", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleDiscoverModels)))
-	s.mux.HandleFunc("/api/v1/providers/detect-local", s.protectAdminAPI(requireMethod(http.MethodGet, s.handleDetectLocal)))
-	s.mux.HandleFunc("/api/v1/chatgpt/accounts", s.protectAdminAPI(requireMethod(http.MethodGet, s.handleChatGPTAccounts)))
-	s.mux.HandleFunc("/api/v1/chatgpt/signin", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleChatGPTSignIn)))
-	s.mux.HandleFunc("/api/v1/chatgpt/import-codex", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleChatGPTImportCodex)))
-	s.mux.HandleFunc("/api/v1/chatgpt/signin/status", s.protectAdminAPI(requireMethod(http.MethodGet, s.handleChatGPTSignInStatus)))
-	s.mux.HandleFunc("/api/v1/chatgpt/cancel", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleChatGPTCancel)))
-	s.mux.HandleFunc("/api/v1/chatgpt/activate", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleChatGPTActivate)))
-	s.mux.HandleFunc("/api/v1/chatgpt/remove", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleChatGPTRemove)))
-	s.mux.HandleFunc("/api/v1/chatgpt/models", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleChatGPTModels)))
-	s.mux.HandleFunc("/api/v1/chatgpt/pool", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleChatGPTPool)))
-	s.mux.HandleFunc("/api/v1/chatgpt/toggle", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleChatGPTToggle)))
-	s.mux.HandleFunc("/api/v1/chatgpt/reorder", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleChatGPTReorder)))
-	s.mux.HandleFunc("/api/v1/chatgpt/reset-cooldown", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleChatGPTResetCooldown)))
-	s.mux.HandleFunc("/api/v1/chatgpt/usage", s.protectAdminAPI(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodGet, http.MethodPost:
-			s.handleChatGPTUsage(w, r)
-		default:
-			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
-		}
-	}))
-	s.mux.HandleFunc("/api/v1/kiro/signin", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleKiroSignInStart)))
-	s.mux.HandleFunc("/api/v1/kiro/signin/status", s.protectAdminAPI(requireMethod(http.MethodGet, s.handleKiroSignInStatus)))
-	s.mux.HandleFunc("/api/v1/kiro/signin/cancel", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleKiroSignInCancel)))
-	s.mux.HandleFunc("/api/v1/kiro/usage", s.protectAdminAPI(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodGet, http.MethodPost:
-			s.handleKiroUsage(w, r)
-		default:
-			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
-		}
-	}))
-	s.mux.HandleFunc("/api/v1/kiro/signout", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleKiroSignOut)))
 	s.mux.HandleFunc("/api/v1/antigravity/sync", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleAntigravitySync)))
+	s.mux.HandleFunc("/api/v1/antigravity/status", s.protectAdminAPI(requireMethod(http.MethodGet, s.handleAntigravityStatus)))
+	s.mux.HandleFunc("/api/v1/antigravity/restart", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleAntigravityRestart)))
+	s.mux.HandleFunc("/api/v1/shutdown", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleShutdown)))
 	s.mux.HandleFunc("/api/v1/events", s.protectAdminAPI(requireMethod(http.MethodGet, s.handleLiveEvents)))
 	s.mux.HandleFunc("/api/v1/metrics/reset", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleResetMetrics)))
 	s.mux.HandleFunc("/api/v1/breaker/reset", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleResetBreaker)))

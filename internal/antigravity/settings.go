@@ -103,6 +103,20 @@ func BuildCustomModelsList(cfg config.Config) []CustomModelEntry {
 	prefix := strings.TrimSpace(cfg.Antigravity.ModelPrefix)
 	out := make([]CustomModelEntry, 0)
 
+	// Count enabled model IDs so colliding IDs across providers are
+	// disambiguated by m.Alias in the emitted gemini-api:// URL.
+	idCount := make(map[string]int)
+	for _, p := range cfg.Providers {
+		if !p.Enabled {
+			continue
+		}
+		for _, m := range p.Models {
+			if m.Enabled {
+				idCount[m.ID]++
+			}
+		}
+	}
+
 	for _, p := range cfg.Providers {
 		if !p.Enabled {
 			continue
@@ -118,8 +132,12 @@ func BuildCustomModelsList(cfg config.Config) []CustomModelEntry {
 			if prefix != "" {
 				label = prefix + label
 			}
+			urlID := m.ID
+			if alias := strings.TrimSpace(m.Alias); idCount[m.ID] > 1 && alias != "" && alias != m.ID {
+				urlID = alias
+			}
 			out = append(out, CustomModelEntry{
-				ModelName: fmt.Sprintf("gemini-api://%s/models/%s", base, m.ID),
+				ModelName: fmt.Sprintf("gemini-api://%s/models/%s", base, urlID),
 				Label:     label,
 			})
 		}
@@ -163,7 +181,7 @@ func customModelsFileStatus(path string, desired []CustomModelEntry) HubSyncStat
 		st.BackupExists = true
 	}
 
-	raw, err := os.ReadFile(path)
+	raw, err := readFileRetry(path)
 	if err != nil {
 		for _, entry := range desired {
 			st.PendingKeys = append(st.PendingKeys, entry.Label)
@@ -232,17 +250,20 @@ func ApplySync(cfg config.Config) (SyncStatus, error) {
 	}
 	defer unlock()
 
-	hookBefore := snapshotPaths(desktopHookApplyPaths())
+	var desktopChanged bool
 	if !needsCloudCodeHook(cfg) {
-		if _, err := RemoveDesktopHook(); err != nil {
+		if _, ch, err := removeDesktopHookChanged(); err != nil {
 			return SyncStatus{}, fmt.Errorf("remove desktop env hook: %w", err)
+		} else {
+			desktopChanged = ch
 		}
 	} else {
-		if _, err := InstallDesktopHook(cfg); err != nil {
+		if _, ch, err := installDesktopHookChanged(cfg); err != nil {
 			return SyncStatus{}, fmt.Errorf("install desktop env hook: %w", err)
+		} else {
+			desktopChanged = ch
 		}
 	}
-	desktopChanged := pathsChanged(hookBefore, desktopHookApplyPaths())
 
 	cliChanged, err := applyCLISettingsWithChange(cfg)
 	if err != nil {
@@ -322,7 +343,7 @@ func applyCustomModelsWithChange(cfg config.Config, path string) (bool, error) {
 		doc := map[string]any{}
 		var origRaw []byte
 		fileExisted := false
-		if raw, rerr := os.ReadFile(path); rerr == nil {
+		if raw, rerr := readFileRetry(path); rerr == nil {
 			origRaw = raw
 			fileExisted = true
 			if uerr := json.Unmarshal(raw, &doc); uerr != nil {
@@ -379,7 +400,7 @@ func applyCustomModelsWithChange(cfg config.Config, path string) (bool, error) {
 		if len(desired) == 0 {
 			return changed, nil
 		}
-		raw, rerr := os.ReadFile(path)
+		raw, rerr := readFileRetry(path)
 		if rerr != nil {
 			if errors.Is(rerr, os.ErrNotExist) && attempt < maxAttempts-1 {
 				continue
@@ -422,10 +443,7 @@ func RemoveSync(cfg config.Config) (SyncStatus, error) {
 	}
 	defer unlock()
 
-	hookPaths := desktopHookRemoveCandidatePaths()
-	hookBefore := snapshotPaths(hookPaths)
-	_, _ = RemoveDesktopHook()
-	desktopChanged := pathsChanged(hookBefore, hookPaths)
+	_, desktopChanged, _ := removeDesktopHookChanged()
 
 	idePath := ResolveIDESettingsPath(cfg)
 	var ideBefore fileSnapshot
@@ -457,7 +475,7 @@ func RemoveSync(cfg config.Config) (SyncStatus, error) {
 // ends up empty. A missing file, or one without customModelsConfig, is left
 // alone. Callers hold the sync lock.
 func removeCustomModelsWithChange(cfg config.Config, path string) (bool, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := readFileRetry(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
@@ -509,7 +527,7 @@ func snapshotFile(path string) fileSnapshot {
 	if path == "" {
 		return fileSnapshot{known: true}
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := readFileRetry(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return fileSnapshot{exists: false, known: true}
@@ -527,87 +545,6 @@ func fileSnapshotChanged(before, after fileSnapshot) bool {
 		return true
 	}
 	return !bytes.Equal(before.data, after.data)
-}
-
-func snapshotPaths(paths []string) map[string]fileSnapshot {
-	out := make(map[string]fileSnapshot, len(paths))
-	for _, p := range paths {
-		out[p] = snapshotFile(p)
-	}
-	return out
-}
-
-func pathsChanged(before map[string]fileSnapshot, afterPaths []string) bool {
-	seen := make(map[string]bool, len(before)+len(afterPaths))
-	for _, p := range afterPaths {
-		seen[p] = true
-		prev, ok := before[p]
-		if !ok {
-			prev = fileSnapshot{exists: false, known: true}
-		}
-		if fileSnapshotChanged(prev, snapshotFile(p)) {
-			return true
-		}
-	}
-	for p, prev := range before {
-		if seen[p] {
-			continue
-		}
-		if fileSnapshotChanged(prev, snapshotFile(p)) {
-			return true
-		}
-	}
-	return false
-}
-
-func desktopHookApplyPaths() []string {
-	var paths []string
-	seen := map[string]bool{}
-	add := func(p string) {
-		if p != "" && !seen[p] {
-			seen[p] = true
-			paths = append(paths, p)
-		}
-	}
-	if envPath, err := envScriptPath(); err == nil {
-		add(envPath)
-	}
-	if runtime.GOOS != "windows" {
-		for _, rc := range detectShellRCFiles() {
-			add(rc)
-		}
-	}
-	return paths
-}
-
-func desktopHookRemoveCandidatePaths() []string {
-	var paths []string
-	seen := map[string]bool{}
-	add := func(p string) {
-		if p != "" && !seen[p] {
-			seen[p] = true
-			paths = append(paths, p)
-		}
-	}
-	for _, p := range desktopHookApplyPaths() {
-		add(p)
-	}
-	if runtime.GOOS != "windows" {
-		if home, err := os.UserHomeDir(); err == nil {
-			for _, rc := range []string{
-				filepath.Join(home, ".profile"),
-				filepath.Join(home, ".bash_profile"),
-				filepath.Join(home, ".bash_login"),
-				filepath.Join(home, ".bashrc"),
-				filepath.Join(home, ".zlogin"),
-				filepath.Join(home, ".zshrc"),
-				filepath.Join(home, ".config", "fish", "conf.d", "agy-byom.fish"),
-			} {
-				add(rc)
-			}
-		}
-	}
-	return paths
 }
 
 func extractCustomModelNames(doc map[string]any) map[string]bool {
@@ -646,7 +583,7 @@ func writeJSONAtomicIfChanged(path string, doc any) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if existing, rerr := os.ReadFile(path); rerr == nil && bytes.Equal(existing, b) {
+	if existing, rerr := readFileRetry(path); rerr == nil && bytes.Equal(existing, b) {
 		return false, nil
 	}
 	if err := writeBytesAtomic(path, b); err != nil {

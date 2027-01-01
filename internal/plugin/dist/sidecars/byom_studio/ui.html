@@ -241,6 +241,48 @@
   .notice.ok { border-color: var(--by-success); color: var(--by-success); }
   .notice.err { border-color: var(--by-error); color: var(--by-error); }
   .notice.warn { border-color: var(--by-warning); color: var(--by-warning); }
+  .ag-banner {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--by-border);
+    background: var(--by-muted);
+    font-size: 12px;
+    color: var(--by-fg);
+  }
+  .ag-banner.show { display: flex; }
+  .ag-banner.warn {
+    border-color: color-mix(in srgb, var(--by-warning) 60%, var(--by-border));
+    background: color-mix(in srgb, var(--by-warning) 12%, var(--by-card));
+    color: var(--by-warning);
+  }
+  .ag-banner.ok {
+    border-color: color-mix(in srgb, var(--by-success) 50%, var(--by-border));
+    background: color-mix(in srgb, var(--by-success) 10%, var(--by-card));
+    color: var(--by-success);
+  }
+  .ag-banner.idle {
+    border-color: var(--by-border);
+    background: var(--by-card);
+    color: var(--by-fg-muted);
+  }
+  .ag-banner-main {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .ag-banner .dot { flex-shrink: 0; }
+  .ag-banner button.warn-btn {
+    background: var(--by-warning);
+    border-color: var(--by-warning);
+    color: #141619;
+    font-weight: 600;
+  }
   .model-table {
     border: 1px solid var(--by-border);
     border-radius: 8px;
@@ -359,6 +401,14 @@
     </div>
   </div>
 
+  <div id="agBanner" class="ag-banner" role="status" aria-live="polite">
+    <div class="ag-banner-main">
+      <span class="dot"></span>
+      <span id="agBannerText"></span>
+    </div>
+    <button id="btnAgAction" class="sm" type="button" style="display:none;"></button>
+  </div>
+
   <div id="syncBanner" class="notice warn"></div>
 
   <div class="card">
@@ -428,7 +478,7 @@
     </div>
 
     <div class="row">
-      <span class="hint">On Windows Desktop App 2.0, launch Antigravity via <code>launch-antigravity.cmd</code> so models appear.</span>
+      <span class="hint">Models sync via Windows user environment variables — open Antigravity normally to use them.</span>
       <span class="spacer"></span>
       <button id="btnSave" class="primary" type="button">Save &amp; Sync</button>
     </div>
@@ -480,7 +530,7 @@
       alias: id,
       name: name || id,
       enabled: !!enabled,
-      inputs: ['text'],
+      inputs: ['text', 'image'],
       reasoning: true,
       thinking: {
         mode: 'enabled',
@@ -607,8 +657,81 @@
     }
   }
 
+  let agRestartBusy = false;
+
+  function renderAntigravityStatus(st) {
+    const banner = $('agBanner');
+    const text = $('agBannerText');
+    const btn = $('btnAgAction');
+    if (!st || st.offline || !st.installed) {
+      banner.className = 'ag-banner';
+      text.textContent = '';
+      btn.style.display = 'none';
+      return;
+    }
+    if (st.needsRestart === true) {
+      banner.className = 'ag-banner show warn';
+      text.textContent = 'Antigravity đang mở phiên cũ (chưa nhận BYOM)';
+      btn.style.display = '';
+      btn.className = 'sm warn-btn';
+      btn.dataset.mode = 'restart';
+      if (!agRestartBusy) btn.textContent = 'Khởi động lại Antigravity';
+    } else if (st.running && !st.needsRestart) {
+      banner.className = 'ag-banner show ok';
+      text.textContent = 'Antigravity đang chạy với BYOM';
+      btn.style.display = 'none';
+    } else if (!st.running && st.installed) {
+      banner.className = 'ag-banner show idle';
+      text.textContent = 'Sẵn sàng — mở Antigravity bình thường để dùng';
+      btn.style.display = '';
+      btn.className = 'sm';
+      btn.dataset.mode = 'launch';
+      if (!agRestartBusy) btn.textContent = 'Mở Antigravity';
+    } else {
+      banner.className = 'ag-banner';
+      text.textContent = '';
+      btn.style.display = 'none';
+    }
+  }
+
+  async function refreshAntigravityStatus() {
+    try {
+      const res = await api('/api/antigravity/status');
+      if (!res.ok || res.data.offline) {
+        renderAntigravityStatus(null);
+        return;
+      }
+      renderAntigravityStatus(res.data);
+    } catch {
+      renderAntigravityStatus(null);
+    }
+  }
+
+  $('btnAgAction').addEventListener('click', async () => {
+    const btn = $('btnAgAction');
+    const mode = btn.dataset.mode || 'restart';
+    agRestartBusy = true;
+    btn.disabled = true;
+    btn.textContent = mode === 'launch' ? 'Đang mở...' : 'Đang khởi động lại...';
+    try {
+      const res = await api('/api/antigravity/restart', { method: 'POST', body: '{}' });
+      if (!res.ok || res.data.ok === false) {
+        showNotice($('saveNotice'), 'err', res.data.error || 'Failed to restart Antigravity.');
+      }
+    } catch (err) {
+      showNotice($('saveNotice'), 'err', String(err && err.message ? err.message : err));
+    } finally {
+      setTimeout(async () => {
+        agRestartBusy = false;
+        btn.disabled = false;
+        await refreshAntigravityStatus();
+      }, 1500);
+    }
+  });
+
   async function loadInitial() {
     const [ov, cfgRes] = await Promise.all([api('/api/overview'), api('/api/config')]);
+    refreshAntigravityStatus();
     const badge = $('gwBadge');
     const gwText = $('gwText');
 
@@ -660,7 +783,7 @@
 
   $('filterInput').addEventListener('input', renderModels);
 
-  $('unlockOrchestrator').addEventListener('change', () => saveConfig(true, true));
+  $('unlockOrchestrator').addEventListener('change', () => saveConfig(true));
 
   $('btnSelectAll').addEventListener('click', () => {
     const q = $('filterInput').value.trim().toLowerCase();
@@ -814,7 +937,7 @@
     autoSaveTimer = setTimeout(() => { saveConfig(true); }, 400);
   }
 
-  async function saveConfig(silent, forceSync) {
+  async function saveConfig(silent) {
     if (!fullConfig) {
       if (!silent) showNotice($('saveNotice'), 'err', 'Config not loaded yet.');
       return;
@@ -857,8 +980,7 @@
       $('btnSave').disabled = true;
       showNotice($('saveNotice'), '', '');
     }
-    const url = (forceSync || !silent) ? '/api/config?sync=1' : '/api/config';
-    const res = await api(url, {
+    const res = await api('/api/config?sync=1', {
       method: 'PUT',
       body: JSON.stringify(nextCfg),
     });
@@ -874,6 +996,7 @@
     }
     activeBaseUrl = normalizeBaseUrl(baseUrl);
     updateSyncBanner(res.data);
+    refreshAntigravityStatus();
     const count = models.filter((m) => m.enabled).length;
     showNotice($('saveNotice'), 'ok', `${silent ? 'Auto-saved' : 'Saved'} & synced (${count} model${count === 1 ? '' : 's'} enabled).`);
   }
@@ -889,6 +1012,7 @@
       return;
     }
     updateSyncBanner(res.data);
+    refreshAntigravityStatus();
     showNotice($('saveNotice'), 'ok', 'Synced Antigravity settings.');
   });
 

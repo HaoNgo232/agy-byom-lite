@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"strings"
@@ -90,15 +91,27 @@ func RunMCPServer(gatewayBaseURL string) error {
 						"description": "Inspect tier mapping (flash/pro), background guard, multimodal auto-routing, and fallback order.",
 						"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
 					},
+					{
+						"name":        "byom_models",
+						"description": "List configured models with optional filters and pagination.",
+						"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
+							"provider":   map[string]any{"type": "string"},
+							"capability": map[string]any{"type": "string", "enum": []string{"image", "audio", "video", "tools", "reasoning"}},
+							"query":      map[string]any{"type": "string"},
+							"offset":     map[string]any{"type": "integer", "minimum": 0},
+							"limit":      map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+						}},
+					},
 				},
 			}
 
 		case "tools/call":
 			var params struct {
-				Name string `json:"name"`
+				Name      string         `json:"name"`
+				Arguments map[string]any `json:"arguments"`
 			}
 			_ = json.Unmarshal(req.Params, &params)
-			text, isErr := handleMCPTool(client, gatewayBaseURL, params.Name)
+			text, isErr := handleMCPToolWithArgs(client, gatewayBaseURL, params.Name, params.Arguments)
 			resp.Result = map[string]any{
 				"content": []map[string]any{{
 					"type": "text",
@@ -122,6 +135,10 @@ func RunMCPServer(gatewayBaseURL string) error {
 }
 
 func handleMCPTool(client *http.Client, baseURL, name string) (string, bool) {
+	return handleMCPToolWithArgs(client, baseURL, name, nil)
+}
+
+func handleMCPToolWithArgs(client *http.Client, baseURL, name string, args map[string]any) (string, bool) {
 	endpoint := baseURL + "/api/v1/overview"
 	res, err := client.Get(endpoint)
 	if err != nil {
@@ -155,6 +172,8 @@ func handleMCPTool(client *http.Client, baseURL, name string) (string, bool) {
 	case "byom_stats":
 		b, _ := json.MarshalIndent(parsed["summary"], "", "  ")
 		return string(b), false
+	case "byom_models":
+		return formatMCPModels(parsed["models"], args)
 	case "byom_routes":
 		compact := map[string]any{
 			"routing":    parsed["routing"],
@@ -165,6 +184,87 @@ func handleMCPTool(client *http.Client, baseURL, name string) (string, bool) {
 	default:
 		return "unknown tool: " + name, true
 	}
+}
+
+func formatMCPModels(raw any, args map[string]any) (string, bool) {
+	provider, _ := args["provider"].(string)
+	capability, _ := args["capability"].(string)
+	query, _ := args["query"].(string)
+	if capability != "" && capability != "image" && capability != "audio" && capability != "video" && capability != "tools" && capability != "reasoning" {
+		return "invalid capability", true
+	}
+	offset, limit := 0, 20
+	if rawOffset, exists := args["offset"]; exists && rawOffset != nil {
+		n, ok := rawOffset.(float64)
+		if !ok || math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n >= float64(math.MaxInt32) || math.Trunc(n) != n {
+			return "invalid offset", true
+		}
+		offset = int(n)
+	}
+	if rawLimit, exists := args["limit"]; exists && rawLimit != nil {
+		n, ok := rawLimit.(float64)
+		if !ok || math.IsNaN(n) || math.IsInf(n, 0) || n < 1 || math.Trunc(n) != n {
+			return "invalid limit", true
+		}
+		if n > 100 {
+			limit = 100
+		} else {
+			limit = int(n)
+		}
+	}
+	var matches []map[string]any
+	models, _ := raw.([]any)
+	for _, item := range models {
+		model, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		providerID, _ := model["providerId"].(string)
+		if provider != "" && !strings.EqualFold(provider, providerID) {
+			continue
+		}
+		if capability == "tools" && model["supportsTools"] != true || capability == "reasoning" && model["reasoning"] != true {
+			continue
+		}
+		if capability == "image" || capability == "audio" || capability == "video" {
+			found := false
+			inputs, _ := model["inputs"].([]any)
+			for _, input := range inputs {
+				if input == capability {
+					found = true
+				}
+			}
+			if !found {
+				continue
+			}
+		}
+		if query != "" {
+			found := false
+			for _, key := range []string{"ref", "id", "alias", "name", "providerId", "providerName"} {
+				value, _ := model[key].(string)
+				if strings.Contains(strings.ToLower(value), strings.ToLower(query)) {
+					found = true
+				}
+			}
+			if !found {
+				continue
+			}
+		}
+		safe := map[string]any{}
+		for _, key := range []string{"ref", "id", "alias", "name", "providerId", "providerName", "enabled", "inputs", "contextWindow", "maxTokens", "reasoning", "supportsTools", "tags"} {
+			if value, ok := model[key]; ok {
+				safe[key] = value
+			}
+		}
+		matches = append(matches, safe)
+	}
+	total := len(matches)
+	start := min(offset, total)
+	end := min(start+limit, total)
+	page := make([]map[string]any, 0, end-start)
+	page = append(page, matches[start:end]...)
+	b, _ := json.Marshal(map[string]any{"models": page, "total": total, "offset": offset, "limit": limit})
+	return string(b), false
 }
 
 // RunSessionStartHook is a compatibility no-op kept for older installed

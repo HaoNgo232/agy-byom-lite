@@ -307,7 +307,7 @@ func newLiteModel(id string, enabled bool, ctxWin, maxOut int) config.ModelConfi
 		Alias:         id,
 		Name:          id,
 		Enabled:       enabled,
-		Inputs:        []string{"text"},
+		Inputs:        []string{"text", "image"},
 		Reasoning:     true,
 		Thinking:      config.ThinkingConfig{Mode: "enabled", Efforts: []string{"low", "medium", "high"}, DefaultLevel: "medium"},
 		ContextWindow: ctxWin,

@@ -29,11 +29,12 @@ type OpenAIStreamOptions struct {
 }
 
 type OpenAIMessage struct {
-	Role       string           `json:"role"` // system, user, assistant, tool
-	Content    any              `json:"content,omitempty"`
-	ToolCalls  []OpenAIToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string           `json:"tool_call_id,omitempty"`
-	Name       string           `json:"name,omitempty"`
+	Role             string           `json:"role"` // system, user, assistant, tool
+	Content          any              `json:"content,omitempty"`
+	ReasoningContent string           `json:"reasoning_content,omitempty"`
+	ToolCalls        []OpenAIToolCall `json:"tool_calls,omitempty"`
+	ToolCallID       string           `json:"tool_call_id,omitempty"`
+	Name             string           `json:"name,omitempty"`
 }
 
 type OpenAIContentPart struct {
@@ -213,11 +214,13 @@ func GeminiToOpenAI(req *GeminiRequest, opts TranslateOptions) (*OpenAIRequest, 
 	}
 
 	// 3. Conversation contents -> OpenAI messages
+	preserveReasoning := opts.PreserveReasoning || opts.Model.PreserveReasoning
 	pendingCalls := map[string][]string{}
 	callSeq := 0
 	for msgIdx, c := range req.Contents {
 		role := normalizeRole(c.Role)
 		var textParts []string
+		var thoughtParts []string
 		var multiParts []OpenAIContentPart
 		var toolCalls []OpenAIToolCall
 		var toolMsgs []OpenAIMessage
@@ -226,6 +229,9 @@ func GeminiToOpenAI(req *GeminiRequest, opts TranslateOptions) (*OpenAIRequest, 
 		for partIdx, p := range c.Parts {
 			switch {
 			case p.Thought:
+				if preserveReasoning && role == "assistant" && p.Text != "" {
+					thoughtParts = append(thoughtParts, p.Text)
+				}
 				continue
 			case p.FunctionCall != nil:
 				callSeq++
@@ -292,16 +298,20 @@ func GeminiToOpenAI(req *GeminiRequest, opts TranslateOptions) (*OpenAIRequest, 
 			}
 		}
 
+		reasoning := ""
+		if preserveReasoning && role == "assistant" {
+			reasoning = strings.Join(thoughtParts, "")
+		}
 		if len(toolCalls) > 0 {
-			msg := OpenAIMessage{Role: "assistant", ToolCalls: toolCalls}
+			msg := OpenAIMessage{Role: "assistant", ToolCalls: toolCalls, ReasoningContent: reasoning}
 			if len(textParts) > 0 {
 				msg.Content = strings.Join(textParts, "\n")
 			}
 			out.Messages = append(out.Messages, msg)
 		} else if hasMedia {
-			out.Messages = append(out.Messages, OpenAIMessage{Role: role, Content: multiParts})
+			out.Messages = append(out.Messages, OpenAIMessage{Role: role, Content: multiParts, ReasoningContent: reasoning})
 		} else if len(textParts) > 0 {
-			out.Messages = append(out.Messages, OpenAIMessage{Role: role, Content: strings.Join(textParts, "\n")})
+			out.Messages = append(out.Messages, OpenAIMessage{Role: role, Content: strings.Join(textParts, "\n"), ReasoningContent: reasoning})
 		}
 
 		if len(toolMsgs) > 0 {
@@ -558,6 +568,10 @@ func StreamOpenAIToGemini(src io.Reader, modelLabel string, emitChunk func(*Gemi
 			continue
 		}
 		args := decodeToolArgs(at.args.String())
+		callID := strings.TrimSpace(at.id)
+		if callID == "" {
+			callID = fmt.Sprintf("call_%d", idx)
+		}
 		if err := emitChunk(&GeminiResponse{
 			ResponseID:   usage.ResponseID,
 			ModelVersion: modelLabel,
@@ -567,7 +581,7 @@ func StreamOpenAIToGemini(src io.Reader, modelLabel string, emitChunk func(*Gemi
 					Role: "model",
 					Parts: []GeminiPart{{
 						ThoughtSignature: PlaceholderThoughtSignature,
-						FunctionCall:     &GeminiFunctionCall{ID: at.id, Name: at.name, Args: args},
+						FunctionCall:     &GeminiFunctionCall{ID: callID, Name: at.name, Args: args},
 					}},
 				},
 			}},
@@ -660,6 +674,9 @@ func sanitizeOpenAIMessages(messages []OpenAIMessage) []OpenAIMessage {
 				}
 			}
 			m.ToolCalls = kept
+			if len(m.ToolCalls) == 0 {
+				m.ReasoningContent = ""
+			}
 			if len(notes) > 0 {
 				prefix := strings.Join(notes, "\n")
 				if s, ok := m.Content.(string); ok && strings.TrimSpace(s) != "" {

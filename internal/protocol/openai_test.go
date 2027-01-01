@@ -258,3 +258,70 @@ func TestValidateOpenAIUnaryError(t *testing.T) {
 		t.Fatalf("expected nil response to pass validation, got %v", err)
 	}
 }
+
+func TestExtractRequestSignals(t *testing.T) {
+	req := &GeminiRequest{
+		SystemInstruction: &GeminiContent{Parts: []GeminiPart{{Text: "You are a helpful assistant."}}},
+		Tools: []GeminiTool{{
+			FunctionDeclarations: []GeminiFunctionDeclaration{{Name: "read_file"}},
+		}},
+		Contents: []GeminiContent{
+			{Role: "user", Parts: []GeminiPart{
+				{Text: "Inspect this image"},
+				{InlineData: &GeminiInlineData{MimeType: "image/png", Data: "AAAA"}},
+			}},
+		},
+	}
+	sig := ExtractRequestSignals(req)
+	if !sig.HasImage || sig.HasVideo || !sig.HasTools || sig.MessageCount != 1 {
+		t.Fatalf("unexpected signals: %+v", sig)
+	}
+	if sig.SystemPreview != "You are a helpful assistant." || sig.LastUserPreview != "Inspect this image" {
+		t.Fatalf("unexpected previews: %+v", sig)
+	}
+	if sig.ApproxInputTokens <= 0 {
+		t.Fatalf("expected positive ApproxInputTokens, got %d", sig.ApproxInputTokens)
+	}
+}
+
+func TestOpenAIPreserveReasoningOptIn(t *testing.T) {
+	req := &GeminiRequest{
+		Contents: []GeminiContent{
+			{Role: "user", Parts: []GeminiPart{{Text: "Check status"}}},
+			{Role: "model", Parts: []GeminiPart{
+				{Thought: true, Text: "Checking health."},
+				{FunctionCall: &GeminiFunctionCall{ID: "call_1", Name: "check_health", Args: map[string]any{}}},
+			}},
+			{Role: "user", Parts: []GeminiPart{
+				{FunctionResponse: &GeminiFunctionResponse{ID: "call_1", Name: "check_health", Response: map[string]any{"ok": true}}},
+			}},
+		},
+	}
+
+	// Default (opt-out): reasoning_content omitted
+	off, err := GeminiToOpenAI(req, TranslateOptions{Model: config.ModelConfig{ID: "qwen4-max", SupportsTools: true}})
+	if err != nil {
+		t.Fatalf("GeminiToOpenAI off: %v", err)
+	}
+	if off.Messages[1].ReasoningContent != "" {
+		t.Fatalf("expected empty ReasoningContent when disabled, got %q", off.Messages[1].ReasoningContent)
+	}
+
+	// Opt-in via ModelConfig.PreserveReasoning
+	onModel, err := GeminiToOpenAI(req, TranslateOptions{Model: config.ModelConfig{ID: "qwen4-max", SupportsTools: true, PreserveReasoning: true}})
+	if err != nil {
+		t.Fatalf("GeminiToOpenAI onModel: %v", err)
+	}
+	if onModel.Messages[1].ReasoningContent != "Checking health." {
+		t.Fatalf("expected ReasoningContent preserved via ModelConfig, got %q", onModel.Messages[1].ReasoningContent)
+	}
+
+	// Opt-in via TranslateOptions.PreserveReasoning
+	onOpts, err := GeminiToOpenAI(req, TranslateOptions{Model: config.ModelConfig{ID: "qwen4-max", SupportsTools: true}, PreserveReasoning: true})
+	if err != nil {
+		t.Fatalf("GeminiToOpenAI onOpts: %v", err)
+	}
+	if onOpts.Messages[1].ReasoningContent != "Checking health." {
+		t.Fatalf("expected ReasoningContent preserved via TranslateOptions, got %q", onOpts.Messages[1].ReasoningContent)
+	}
+}

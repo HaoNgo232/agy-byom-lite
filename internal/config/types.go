@@ -36,13 +36,12 @@ type ProviderConfig struct {
 	ID            string            `json:"id"`
 	Name          string            `json:"name"`
 	Enabled       bool              `json:"enabled"`
-	API           string            `json:"api"`                 // "anthropic-messages", "openai-compatible", or "openai-responses"
-	BaseURL       string            `json:"baseUrl"`             // e.g., https://api.example.com
-	AuthType      string            `json:"auth"`                // "apiKey", "bearer", "none", or "chatgpt-oauth"
-	APIKey        SecretString      `json:"apiKey"`              // Redacted on standard MarshalJSON
-	AccountID     string            `json:"accountId,omitempty"` // Linked OAuth account ID (for chatgpt-oauth)
+	API           string            `json:"api"`    // "openai-compatible"
+	BaseURL       string            `json:"baseUrl"` // e.g., https://api.example.com/v1
+	AuthType      string            `json:"auth"`    // "bearer", "apiKey", or "none"
+	APIKey        SecretString      `json:"apiKey"`  // Redacted on standard MarshalJSON
 	CustomHeaders map[string]string `json:"customHeaders,omitempty"`
-	Source        string            `json:"source,omitempty"` // "manual", "local", or "chatgpt"
+	Source        string            `json:"source,omitempty"` // "manual" or "local"
 	Models        []ModelConfig     `json:"models"`
 }
 
@@ -65,18 +64,13 @@ func (p ProviderConfig) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-// NormalizeAPIType maps common provider API dialect aliases to the canonical
-// values accepted by ValidateConfig ("anthropic-messages", "openai-compatible", or "openai-responses").
+// NormalizeAPIType maps OpenAI-compatible API dialect aliases to the canonical
+// value accepted by ValidateConfig ("openai-compatible"). Unknown dialects are
+// returned trimmed so ValidateConfig rejects them explicitly.
 func NormalizeAPIType(api string) string {
 	switch strings.ToLower(strings.TrimSpace(api)) {
-	case "", "anthropic", "anthropic-messages":
-		return "anthropic-messages"
-	case "openai", "openai-compatible", "openai-completions", "chat-completions":
+	case "", "openai", "openai-compatible", "openai-completions", "chat-completions":
 		return "openai-compatible"
-	case "openai-responses", "responses":
-		return "openai-responses"
-	case "kiro", "kiro-subscription", "codewhisperer":
-		return "kiro"
 	default:
 		return strings.TrimSpace(api)
 	}
@@ -93,17 +87,20 @@ type ModelConfig struct {
 	ID            string         `json:"id"`    // Upstream model ID, e.g., "MiniMax-M3.1-Flash"
 	Alias         string         `json:"alias"` // Short alias exposed to Antigravity, e.g., "minimax-m3.1-flash"
 	Name          string         `json:"name"`  // Human-readable name
-	Enabled       bool           `json:"enabled"`
-	Inputs        []string       `json:"inputs"` // ["text"], ["text","image","video"]
-	Reasoning     bool           `json:"reasoning"`
-	Thinking      ThinkingConfig `json:"thinking"`
-	ContextWindow int            `json:"contextWindow"`
-	MaxTokens     int            `json:"maxTokens"`
-	DefaultMaxOut int            `json:"defaultMaxOut"` // Safe default max_tokens when client omits it
-	SupportsTools bool           `json:"supportsTools"`
-	Roles         []string       `json:"roles,omitempty"`    // Optional: ["orchestrator","executor"]; empty allows both
-	Priority      int            `json:"priority,omitempty"` // Lower = preferred for tie-break
-	Tags          []string       `json:"tags,omitempty"`     // e.g., ["unlimited", "fast"]
+	Enabled           bool           `json:"enabled"`
+	Hidden            bool           `json:"hidden,omitempty"` // Keep routable (tierMap/fallbackOrder/direct) but omit from Antigravity catalog
+	Inputs            []string       `json:"inputs"`           // ["text","image"] by default
+	Reasoning         bool           `json:"reasoning"`
+	Thinking          ThinkingConfig `json:"thinking"`
+	ContextWindow     int            `json:"contextWindow"`
+	MaxTokens         int            `json:"maxTokens"`
+	DefaultMaxOut     int            `json:"defaultMaxOut"` // Safe default max_tokens when client omits it
+	SupportsTools     bool           `json:"supportsTools"`
+	Roles             []string       `json:"roles,omitempty"`             // Optional: ["orchestrator","executor"]; empty allows both
+	Priority          int            `json:"priority,omitempty"`          // Lower = preferred for tie-break
+	Tags              []string       `json:"tags,omitempty"`              // e.g., ["unlimited", "fast"]
+	PreserveReasoning bool           `json:"preserveReasoning,omitempty"` // Replay prior assistant Thought parts as reasoning_content
+	CacheCreatePerM   float64        `json:"cacheCreatePerM,omitempty"`   // Optional cache-write pricing per million tokens
 }
 
 // AllowsRole reports whether the model is permitted in the given Orchestrator
@@ -138,8 +135,8 @@ type RoutingConfig struct {
 	MultimodalAutoRoute bool              `json:"multimodalAutoRoute"` // Auto-route image/video requests to multimodal model
 	MultimodalModel     string            `json:"multimodalModel"`     // e.g., "qwen/qwen4-max"
 	FallbackEnabled     bool              `json:"fallbackEnabled"`
-	FallbackOrder       []string          `json:"fallbackOrder"`      // Ordered list of "provider/model"
-	PromptCacheControl  bool              `json:"promptCacheControl"` // Inject Anthropic ephemeral cache_control breakpoints
+	FallbackOrder       []string          `json:"fallbackOrder"`                // Ordered list of "provider/model"
+	FallbackOnStatuses  []string          `json:"fallbackOnStatuses,omitempty"` // Extra HTTP statuses ("400".."599", "4xx", "5xx", "any") that trigger fallback
 }
 
 type GuardrailConfig struct {
@@ -195,7 +192,6 @@ func DefaultConfig() Config {
 			MultimodalAutoRoute: true,
 			FallbackEnabled:     true,
 			FallbackOrder:       []string{},
-			PromptCacheControl:  true,
 		},
 		Guardrails: GuardrailConfig{
 			MaxRequestsPerMinute: 120,

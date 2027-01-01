@@ -22,7 +22,6 @@ type persistedProvider struct {
 	BaseURL       string            `json:"baseUrl"`
 	AuthType      string            `json:"auth"`
 	APIKeyRaw     string            `json:"apiKey"`
-	AccountID     string            `json:"accountId,omitempty"`
 	CustomHeaders map[string]string `json:"customHeaders,omitempty"`
 	Source        string            `json:"source,omitempty"`
 	Models        []ModelConfig     `json:"models"`
@@ -317,7 +316,6 @@ func toPersisted(cfg Config) persistedConfig {
 			BaseURL:       p.BaseURL,
 			AuthType:      p.AuthType,
 			APIKeyRaw:     p.APIKey.Expose(),
-			AccountID:     p.AccountID,
 			CustomHeaders: cloneMap(p.CustomHeaders),
 			Source:        p.Source,
 			Models:        append([]ModelConfig{}, p.Models...),
@@ -345,7 +343,6 @@ func fromPersisted(pc persistedConfig) Config {
 			BaseURL:       p.BaseURL,
 			AuthType:      p.AuthType,
 			APIKey:        NewSecret(p.APIKeyRaw),
-			AccountID:     p.AccountID,
 			CustomHeaders: cloneMap(p.CustomHeaders),
 			Source:        p.Source,
 			Models:        append([]ModelConfig{}, p.Models...),
@@ -453,6 +450,7 @@ func cloneConfig(cfg Config) Config {
 	}
 	out.Routing.TierMap = cloneMap(cfg.Routing.TierMap)
 	out.Routing.FallbackOrder = append([]string{}, cfg.Routing.FallbackOrder...)
+	out.Routing.FallbackOnStatuses = append([]string{}, cfg.Routing.FallbackOnStatuses...)
 	out.Antigravity.SyncedModels = append([]string{}, cfg.Antigravity.SyncedModels...)
 	return out
 }

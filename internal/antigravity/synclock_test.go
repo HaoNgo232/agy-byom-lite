@@ -40,7 +40,7 @@ func addModel(cfg *config.Config, id string) {
 		ID:      id,
 		Name:    id,
 		Enabled: true,
-		API:     "anthropic-messages",
+		API:     "openai-compatible",
 		BaseURL: "https://" + id + ".example.com",
 		APIKey:  config.NewSecret("sk-" + id),
 		Models: []config.ModelConfig{{
@@ -322,25 +322,6 @@ func TestApplyIDESettingsBackupFailLeavesFileUntouched(t *testing.T) {
 	raw, _ := os.ReadFile(cfg.Antigravity.IDESettingsPath)
 	if string(raw) != original {
 		t.Fatalf("IDE settings.json modified despite backup failure: %s", raw)
-	}
-}
-
-func TestUpsertMarkerBlockBackupFailLeavesFileUntouched(t *testing.T) {
-	dir := t.TempDir()
-	rc := filepath.Join(dir, ".profile")
-	original := "export PATH=/usr/bin\n"
-	if err := os.WriteFile(rc, []byte(original), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	makeBackupFail(t, rc)
-
-	err := upsertMarkerBlock(rc, hookMarkerBegin+"\necho hi\n"+hookMarkerEnd+"\n")
-	if err == nil || !strings.Contains(err.Error(), "backup") {
-		t.Fatalf("expected backup error, got %v", err)
-	}
-	raw, _ := os.ReadFile(rc)
-	if string(raw) != original {
-		t.Fatalf("rc file modified despite backup failure: %s", raw)
 	}
 }
 

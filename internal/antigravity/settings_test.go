@@ -28,7 +28,7 @@ func TestApplyAndRemoveSyncPreservesUserSettings(t *testing.T) {
 			ID:      "minimax",
 			Name:    "Minimax",
 			Enabled: true,
-			API:     "anthropic-messages",
+			API:     "openai-compatible",
 			BaseURL: "https://api.minimax.example.com",
 			APIKey:  config.NewSecret("sk-mm"),
 			Models: []config.ModelConfig{{
@@ -44,7 +44,7 @@ func TestApplyAndRemoveSyncPreservesUserSettings(t *testing.T) {
 			ID:      "qwen",
 			Name:    "Qwen",
 			Enabled: true,
-			API:     "anthropic-messages",
+			API:     "openai-compatible",
 			BaseURL: "https://api.qwen.example.com",
 			APIKey:  config.NewSecret("sk-qw"),
 			Models: []config.ModelConfig{{
@@ -109,23 +109,6 @@ func TestInteractiveHangRiskDetector(t *testing.T) {
 	}
 	if r := detectInteractiveHangRisk("go test ./..."); r != "" {
 		t.Fatalf("expected go test to be allowed, got: %s", r)
-	}
-}
-
-func TestCrossPlatformServiceTemplates(t *testing.T) {
-	plist := buildLaunchAgentPlist(`/Users/dev/My & Apps/agy-byom`, `/Users/dev/Library/Logs/agy-byom.log`)
-	if !strings.Contains(plist, `My &amp; Apps`) || !strings.Contains(plist, `<key>StandardOutPath</key>`) {
-		t.Fatalf("unexpected LaunchAgent plist: %s", plist)
-	}
-	if err := xmlEscape(`/Users/dev/My & Apps/agy-byom`); err != `/Users/dev/My &amp; Apps/agy-byom` {
-		t.Fatalf("unexpected xmlEscape: %s", err)
-	}
-	if q := quoteSystemdArg(`/opt/My "Apps"/agy-byom`); q != `"/opt/My \"Apps\"/agy-byom"` {
-		t.Fatalf("unexpected quoteSystemdArg: %s", q)
-	}
-	vbs := buildWindowsStartupVBS(`C:\Program Files\agy-byom\agy-byom.exe`)
-	if !strings.Contains(vbs, "\r\n") || !strings.Contains(vbs, `C:\Program Files\agy-byom\agy-byom.exe`) {
-		t.Fatalf("unexpected Windows VBS: %q", vbs)
 	}
 }
 
@@ -242,10 +225,10 @@ func TestApplyAndRemoveSyncSettingsChanged(t *testing.T) {
 		t.Fatalf("expected settingsChanged=false after IDE re-apply, got st=%+v err=%v", stIDEAgain, err)
 	}
 
-	// 8. Desktop-hook-only drift is detected -> SettingsChanged=true, then false.
-	if err := os.Remove(st.DesktopHook.EnvFile); err != nil {
-		t.Fatalf("remove env hook: %v", err)
-	}
+	// 8. Desktop-hook-only (HKCU\Environment) drift is detected -> SettingsChanged=true, then false.
+	userEnv := map[string]string{}
+	fakeWinEnv(t, userEnv)
+	fakeCertsForWinEnv(t, `C:\temp\ca-bundle.pem`)
 	if stHook, err := ApplySync(cfg); err != nil || !stHook.SettingsChanged {
 		t.Fatalf("expected settingsChanged=true on desktop-hook-only change, got st=%+v err=%v", stHook, err)
 	}

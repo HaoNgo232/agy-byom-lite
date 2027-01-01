@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,12 +14,12 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"agy-byom/internal/antigravity"
-	"agy-byom/internal/auth"
 	"agy-byom/internal/config"
 	byomplugin "agy-byom/internal/plugin"
 	"agy-byom/internal/server"
@@ -26,14 +27,33 @@ import (
 	"agy-byom/internal/version"
 )
 
+func hasFlag(args []string, target string) bool {
+	for _, a := range args {
+		if a == target || strings.HasPrefix(a, target+"=") {
+			return true
+		}
+	}
+	return false
+}
+
 func main() {
+	if exe, err := os.Executable(); err == nil {
+		version.CleanupOldBinary(exe)
+	}
+
 	if len(os.Args) < 2 {
-		printUsage()
-		os.Exit(0)
+		if err := runDoubleClickEntry(); err != nil {
+			os.Exit(1)
+		}
+		return
 	}
 
 	cmd := os.Args[1]
 	args := os.Args[2:]
+
+	if cmd != "serve" && !(cmd == "uninstall" && hasFlag(args, "--gui")) {
+		attachParentConsoleIfNeeded()
+	}
 
 	var err error
 	switch cmd {
@@ -41,14 +61,6 @@ func main() {
 		err = cmdServe(args)
 	case "lite":
 		err = cmdLite(args)
-	case "add-provider":
-		err = cmdAddProvider(args)
-	case "detect-local":
-		err = cmdDetectLocal(args)
-	case "test-tools":
-		err = cmdTestTools(args)
-	case "chatgpt":
-		err = cmdChatGPT(args)
 	case "sync-antigravity":
 		err = cmdSyncAntigravity(args)
 	case "status":
@@ -87,19 +99,15 @@ func printUsage() {
 	fmt.Printf(`agy-byom v%s — Local BYOM / BYOK Gateway & Studio for Google Antigravity
 
 Usage:
-  agy-byom serve [--port 24180] [--config path]      Start loopback gateway (UI: BYOM Studio plugin)
+  agy-byom serve [--port 24180] [--config path] [--supervise] [--no-tray] [--open-studio]  Start loopback gateway (UI: BYOM Studio plugin)
   agy-byom lite <status|setup|models>                Quickly manage single-provider BYOM Lite config
-  agy-byom add-provider [flags]                      Add or update a provider & model (great for scripts/agents)
-  agy-byom detect-local [--add] [--sync] [--json]    Detect local Ollama / LM Studio / vLLM / llama.cpp runtimes
-  agy-byom test-tools --provider <id> [--model id]   Verify tool-calling compatibility for a provider model
-  agy-byom chatgpt <login|import-codex|status|models|pool|enable|disable|reset-cooldown|use|logout>  Manage ChatGPT accounts, pool & models
   agy-byom agy [--model <alias>] [agy args...]       Launch an isolated agy CLI session routed via agy-byom
   agy-byom sync-antigravity [--remove] [--unlock-orchestrator]  Sync models; optionally enable BYOM Orchestrator mode
   agy-byom status                                               Show live gateway status & metrics (JSON)
   agy-byom doctor [--json]                                      Verify vault security, Antigravity sync & live upstreams
-  agy-byom install [--sync] [--unlock-orchestrator]             Install background service and optionally enable Orchestrator mode
+  agy-byom install [--sync] [--unlock-orchestrator] [--open-studio]  Install background service and optionally enable Orchestrator mode
   agy-byom install-plugin [--source ./plugin]        Install BYOM Studio plugin (Sidecar UI, MCP, Rules, Skill)
-  agy-byom uninstall [--keep-settings] [--purge]     Remove service (--purge also deletes vault, metrics & plugin)
+  agy-byom uninstall [--keep-settings] [--purge] [--gui]  Remove service (--purge also deletes vault, metrics & plugin)
   agy-byom mcp                                       Run stdio MCP telemetry server for Antigravity
 `, version.Version)
 }
@@ -109,7 +117,13 @@ func cmdServe(args []string) error {
 	cfgPath := fs.String("config", "", "Path to config.json vault")
 	portFlag := fs.Int("port", 0, "Override listen port on 127.0.0.1")
 	noTray := fs.Bool("no-tray", false, "Disable system tray icon on Windows")
+	supervise := fs.Bool("supervise", false, "Run crash-recovery supervisor loop for the gateway")
+	openStudio := fs.Bool("open-studio", false, "Open BYOM Studio in the default browser once ready")
 	_ = fs.Parse(args)
+
+	if *supervise {
+		return cmdServeSupervise(*cfgPath, *portFlag, *noTray, *openStudio)
+	}
 
 	store, err := config.NewStore(*cfgPath)
 	if err != nil {
@@ -130,8 +144,18 @@ func cmdServe(args []string) error {
 	}
 	tel := telemetry.NewStore(dataDir)
 	srv := server.New(store, tel)
-
 	addr := srv.ListenAddr()
+
+	mutexHandle, alreadyRunning := acquireSingleInstanceMutex(`Local\AgyByomLiteGateway`)
+	if alreadyRunning {
+		if *openStudio {
+			openURL("http://" + addr + "/studio")
+			return nil
+		}
+		return fmt.Errorf("agy-byom gateway is already running")
+	}
+	defer releaseMutex(mutexHandle)
+
 	tlsCfg, _, tlsErr := server.LoadDualTLSConfig(filepath.Dir(store.Path()))
 	if tlsErr != nil {
 		fmt.Fprintf(os.Stderr, "! Warning: local TLS setup skipped (%v); HTTP-only mode\n", tlsErr)
@@ -148,6 +172,7 @@ func cmdServe(args []string) error {
 		IdleTimeout:  120 * time.Second,
 	}
 
+	startedAt := time.Now()
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
@@ -157,11 +182,41 @@ func cmdServe(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	srv.SetShutdownFunc(stop)
+
+	envRes, envErr := antigravity.ClaimWindowsUserEnv(cfg)
+	if envErr != nil {
+		fmt.Fprintf(os.Stderr, "! Warning: claim Windows user env failed (%v)\n", envErr)
+	}
+	defer func() {
+		_ = antigravity.ReleaseWindowsUserEnv(store.Get())
+	}()
+
 	stopTray := func() {}
 	if !*noTray {
-		stopTray = startTray(addr, stop)
+		stopTray = startTray(addr, store.Get, stop)
 	}
 	defer stopTray()
+
+	if *openStudio {
+		envActive := envErr == nil && envRes.Active
+		go func() {
+			openURL("http://" + addr + "/studio")
+			st := antigravity.GetAntigravityRuntimeStatus(startedAt, envActive)
+			if st.NeedsRestart {
+				ans := messageBox(
+					"Antigravity BYOM Lite",
+					"Antigravity đang mở phiên cũ (chưa nhận BYOM).\n\nBạn có muốn khởi động lại Antigravity ngay bây giờ không?",
+					mbYesNo|mbIconQuestion,
+				)
+				if ans == idYes {
+					if err := antigravity.RestartAntigravity(store.Get()); err != nil {
+						messageBox("Antigravity BYOM Lite", fmt.Sprintf("Không thể khởi động lại Antigravity:\n%v", err), mbOK|mbIconError)
+					}
+				}
+			}
+		}()
+	}
 
 	go func() {
 		<-ctx.Done()
@@ -181,6 +236,80 @@ func cmdServe(args []string) error {
 		return err
 	}
 	return nil
+}
+
+const (
+	supervisorMinBackoff   = 500 * time.Millisecond
+	supervisorMaxBackoff   = 5 * time.Second
+	supervisorHealthyReset = 30 * time.Second
+)
+
+func supervisorShouldRestart(exitCode int, ctxDone bool) bool {
+	return !ctxDone && exitCode != 0
+}
+
+func cmdServeSupervise(cfgPath string, port int, noTray, openStudio bool) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	baseChildArgs := []string{"serve"}
+	if strings.TrimSpace(cfgPath) != "" {
+		baseChildArgs = append(baseChildArgs, "--config", cfgPath)
+	}
+	if port > 0 {
+		baseChildArgs = append(baseChildArgs, "--port", strconv.Itoa(port))
+	}
+	if noTray {
+		baseChildArgs = append(baseChildArgs, "--no-tray")
+	}
+
+	backoff := supervisorMinBackoff
+	firstRun := true
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		childArgs := append([]string{}, baseChildArgs...)
+		if firstRun && openStudio {
+			childArgs = append(childArgs, "--open-studio")
+		}
+		firstRun = false
+
+		started := time.Now()
+		cmd := exec.CommandContext(ctx, exe, childArgs...)
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		err := cmd.Run()
+		exitCode := 0
+		if err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				exitCode = exitErr.ExitCode()
+			} else {
+				exitCode = 1
+			}
+		}
+		if !supervisorShouldRestart(exitCode, ctx.Err() != nil) {
+			return nil
+		}
+		ran := time.Since(started)
+		if ran >= supervisorHealthyReset {
+			backoff = supervisorMinBackoff
+		}
+		fmt.Fprintf(os.Stderr, "[supervisor] gateway exited with code %d after %s: %v (restarting in %s)\n", exitCode, ran.Truncate(time.Millisecond), err, backoff)
+		t := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil
+		case <-t.C:
+		}
+		backoff = min(backoff*2, supervisorMaxBackoff)
+	}
 }
 
 func cmdSyncAntigravity(args []string) error {
@@ -307,8 +436,10 @@ func cmdDoctor(args []string) error {
 	valErr := config.ValidateConfig(&cfg)
 	st := antigravity.GetSyncStatus(cfg)
 
-	siwc := auth.NewSIWCManager(auth.DefaultChatGPTAccountsPath(filepath.Dir(store.Path())), nil)
-	chatgptAccounts, _ := siwc.List()
+	var warnings []string
+	if !cfg.Routing.FallbackEnabled && len(cfg.Routing.FallbackOrder) > 0 {
+		warnings = append(warnings, fmt.Sprintf("routing.fallbackOrder has %d entry(ies) while routing.fallbackEnabled is false; fallbacks will not be attempted until enabled", len(cfg.Routing.FallbackOrder)))
+	}
 
 	client := &http.Client{Timeout: 3 * time.Second}
 	gatewayOnline := false
@@ -339,16 +470,16 @@ func cmdDoctor(args []string) error {
 
 	if *jsonOut {
 		out := map[string]any{
-			"version":         version.Version,
-			"configPath":      store.Path(),
-			"configExists":    store.Exists(),
-			"providers":       len(cfg.Providers),
-			"validationOk":    valErr == nil,
-			"antigravity":     st,
-			"chatgptAccounts": chatgptAccounts,
-			"gatewayOnline":   gatewayOnline,
-			"endpoint":        base,
-			"probes":          probes,
+			"version":       version.Version,
+			"configPath":    store.Path(),
+			"configExists":  store.Exists(),
+			"providers":     len(cfg.Providers),
+			"validationOk":  valErr == nil,
+			"antigravity":   st,
+			"gatewayOnline": gatewayOnline,
+			"endpoint":      base,
+			"probes":        probes,
+			"warnings":      warnings,
 		}
 		if valErr != nil {
 			out["validationError"] = valErr.Error()
@@ -366,7 +497,9 @@ func cmdDoctor(args []string) error {
 	} else {
 		fmt.Println("  ✓ Security & SSRF validation passed")
 	}
-	fmt.Printf("[ChatGPT OAuth]    %d account(s) saved\n", len(chatgptAccounts))
+	for _, w := range warnings {
+		fmt.Printf("  ! Warning: %s\n", w)
+	}
 	fmt.Printf("[Antigravity App]  %s (inSync=%v, synced=%d, pending=%d)\n", st.SettingsPath, st.InSync, len(st.SyncedKeys), len(st.PendingKeys))
 	fmt.Printf("[Antigravity Hub]  %s (inSync=%v, synced=%d, pending=%d)\n", st.Hub.SettingsPath, st.Hub.InSync, len(st.Hub.SyncedKeys), len(st.Hub.PendingKeys))
 	if st.IDE.Installed {
@@ -396,6 +529,7 @@ func cmdDoctor(args []string) error {
 func cmdInstall(args []string) error {
 	fs := flag.NewFlagSet("install", flag.ExitOnError)
 	syncAgy := fs.Bool("sync", true, "Also install Antigravity desktop hook & sync customModelsConfig")
+	openStudio := fs.Bool("open-studio", false, "Open BYOM Studio after installation")
 	unlock := fs.Bool("unlock-orchestrator", false, "Unlock Orchestrator/Executor mode for tiers whose catalog lacks it (persists to config)")
 	_ = fs.Parse(args)
 
@@ -421,39 +555,42 @@ func cmdInstall(args []string) error {
 		fmt.Printf("✓ Orchestrator unlock %s saved locally before service installation.\n", state)
 	}
 
-	msg, err := antigravity.InstallService("")
-	if err != nil {
-		return err
-	}
-	fmt.Println("✓", msg)
-
-	if *syncAgy && store != nil {
-		if st, serr := antigravity.ApplySync(store.Get()); serr == nil {
-			fmt.Printf("✓ Antigravity integration active (%d models synced, %s)\n", len(st.SyncedKeys), st.SettingsPath)
-		} else {
-			fmt.Fprintf(os.Stderr, "! Antigravity sync note: %v\n", serr)
-		}
-	}
-	return nil
+	return runSelfInstall(*openStudio, *syncAgy, false)
 }
 
 func cmdUninstall(args []string) error {
 	fs := flag.NewFlagSet("uninstall", flag.ExitOnError)
 	keep := fs.Bool("keep-settings", false, "Keep customModelsConfig in Antigravity settings.json")
 	purge := fs.Bool("purge", false, "Delete vault config, telemetry data, and installed Antigravity plugin")
+	gui := fs.Bool("gui", false, "Run interactive GUI uninstaller dialog")
 	_ = fs.Parse(args)
 
+	if *gui {
+		return cmdUninstallGUI()
+	}
+
+	store, storeErr := config.NewStore("")
+	cfg := config.DefaultConfig()
+	if storeErr == nil {
+		cfg = store.Get()
+	}
+
+	_ = antigravity.ReleaseWindowsUserEnv(cfg)
 	msg, err := antigravity.UninstallService()
 	if err != nil {
 		return err
 	}
 	fmt.Println("✓", msg)
+	_ = antigravity.UnregisterInstalledApp()
+	if binDir, berr := antigravity.CanonicalBinDir(); berr == nil {
+		_ = antigravity.RemoveDirFromUserPath(binDir)
+	}
+	_ = antigravity.RemoveStartMenuShortcut()
+	antigravity.CleanupLegacyInstall()
 
-	if !*keep {
-		if store, err := config.NewStore(""); err == nil {
-			if st, rerr := antigravity.RemoveSync(store.Get()); rerr == nil {
-				fmt.Printf("✓ Cleaned agy-byom entries from %s\n", st.SettingsPath)
-			}
+	if !*keep && storeErr == nil {
+		if st, rerr := antigravity.RemoveSync(cfg); rerr == nil {
+			fmt.Printf("✓ Cleaned agy-byom entries from %s\n", st.SettingsPath)
 		}
 	}
 
@@ -520,13 +657,30 @@ func cmdLaunchAgy(args []string) error {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.Env = append(os.Environ(),
-		"GEMINI_API_KEY=agy-byom-local",
-		"GOOGLE_GEMINI_BASE_URL="+base,
-		"GEMINI_API_BASE_URL="+base,
-		"AGY_BYOM_ACTIVE=1",
-	)
+	bundlePath := ""
+	if certPaths, err := antigravity.EnsureLocalCerts(antigravity.DefaultCertsDir(filepath.Dir(store.Path()))); err == nil {
+		bundlePath = certPaths.BundlePath
+	}
+	cmd.Env = append(os.Environ(), agyChildEnv(base, bundlePath)...)
 	return cmd.Run()
+}
+
+// agyChildEnv builds the gateway environment for a child `agy` process without
+// forcing GEMINI_API_KEY=agy-byom-local (which disables native Orchestrator mode
+// on newer agy CLI builds).
+func agyChildEnv(base, bundlePath string) []string {
+	env := []string{
+		"CLOUD_CODE_URL=" + base,
+		"GOOGLE_API_KEY=agy-byom-local",
+		"GOOGLE_GEMINI_BASE_URL=" + base,
+		"GEMINI_API_BASE_URL=" + base,
+		"AICODE_ENDPOINT_URL=" + base,
+		"AGY_BYOM_ACTIVE=1",
+	}
+	if bundlePath != "" {
+		env = append(env, "SSL_CERT_FILE="+bundlePath)
+	}
+	return env
 }
 
 func cmdInstallPlugin(args []string) error {
@@ -534,6 +688,19 @@ func cmdInstallPlugin(args []string) error {
 	srcDir := fset.String("source", "", "Path to agy-byom plugin directory (default: ./plugin if present, else the copy embedded in this binary)")
 	_ = fset.Parse(args)
 
+	return installPluginWithBinary(*srcDir, canonicalExeIfExists())
+}
+
+func canonicalExeIfExists() string {
+	if canon, err := antigravity.CanonicalExePath(); err == nil && canon != "" {
+		if info, serr := os.Stat(canon); serr == nil && !info.IsDir() {
+			return canon
+		}
+	}
+	return ""
+}
+
+func installPluginWithBinary(srcDir, binPath string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -541,7 +708,7 @@ func cmdInstallPlugin(args []string) error {
 	dstDir := filepath.Join(home, ".gemini", "config", "plugins", "agy-byom")
 
 	// Source resolution: explicit --source > ./plugin (repo checkout) > embedded copy.
-	src := *srcDir
+	src := srcDir
 	useEmbedded := false
 	if src == "" {
 		if _, err := os.Stat(filepath.Join("plugin", "plugin.json")); err == nil {
@@ -589,7 +756,7 @@ func cmdInstallPlugin(args []string) error {
 			fmt.Println("✓ Removed legacy SessionStart hook (crashes Antigravity IDE LS 2.5.x); status now lives in the Studio UI + MCP tools")
 		}
 	}
-	patchInstalledPluginBinaryPaths(dstDir)
+	patchInstalledPluginBinaryPaths(dstDir, binPath)
 	fmt.Printf("✓ Installed Antigravity plugin (Sidecar UI, MCP, Rules, Skill) to:\n  %s\n", dstDir)
 	return nil
 }
@@ -598,6 +765,9 @@ func resolveInstalledBinaryPath(home string) string {
 	candidates := []string{
 		filepath.Join(home, ".local", "bin", "agy-byom"),
 		filepath.Join(home, ".local", "bin", "agy-byom.exe"),
+	}
+	if canon, err := antigravity.CanonicalExePath(); err == nil && canon != "" {
+		candidates = append([]string{canon}, candidates...)
 	}
 	if localApp := os.Getenv("LOCALAPPDATA"); localApp != "" {
 		candidates = append([]string{filepath.Join(localApp, "agy-byom", "bin", "agy-byom.exe")}, candidates...)
@@ -616,28 +786,44 @@ func resolveInstalledBinaryPath(home string) string {
 	return ""
 }
 
-func patchInstalledPluginBinaryPaths(dstDir string) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return
+func rewriteMCPCommand(data []byte, exePath string) ([]byte, error) {
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, err
 	}
-	binPath := resolveInstalledBinaryPath(home)
+	servers, ok := doc["mcpServers"].(map[string]any)
+	if !ok {
+		return data, nil
+	}
+	srv, ok := servers["agy-byom-telemetry"].(map[string]any)
+	if !ok {
+		return data, nil
+	}
+	srv["command"] = exePath
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(out, '\n'), nil
+}
+
+func patchInstalledPluginBinaryPaths(dstDir, preferredBinPath string) {
+	binPath := strings.TrimSpace(preferredBinPath)
+	if binPath == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return
+		}
+		binPath = resolveInstalledBinaryPath(home)
+	}
 	if binPath == "" {
 		return
 	}
 
 	mcpPath := filepath.Join(dstDir, "mcp_config.json")
 	if raw, err := os.ReadFile(mcpPath); err == nil {
-		var doc map[string]any
-		if json.Unmarshal(raw, &doc) == nil {
-			if servers, ok := doc["mcpServers"].(map[string]any); ok {
-				if srv, ok := servers["agy-byom-telemetry"].(map[string]any); ok {
-					srv["command"] = binPath
-					if out, err := json.MarshalIndent(doc, "", "  "); err == nil {
-						_ = os.WriteFile(mcpPath, append(out, '\n'), 0o644)
-					}
-				}
-			}
+		if updated, rerr := rewriteMCPCommand(raw, binPath); rerr == nil {
+			_ = os.WriteFile(mcpPath, updated, 0o644)
 		}
 	}
 

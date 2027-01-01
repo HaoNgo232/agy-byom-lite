@@ -49,42 +49,36 @@ func TestCloudCodeFetchAvailableModelsInjection(t *testing.T) {
 	cfg := store.Get()
 	cfg.Providers = []config.ProviderConfig{
 		{
-			ID:      "minimax",
-			Name:    "Minimax",
+			ID:      "openai-1",
+			Name:    "OpenAI Provider",
 			Enabled: true,
-			API:     "anthropic-messages",
-			BaseURL: "https://api.minimax.example.com",
+			API:     "openai-compatible",
+			BaseURL: "https://api.example.com/v1",
 			APIKey:  config.NewSecret("sk-mm"),
-			Models: []config.ModelConfig{{
-				ID:            "MiniMax-M3.1-Flash",
-				Alias:         "minimax-m3.1-flash",
-				Name:          "MiniMax M3.1 Flash",
-				Enabled:       true,
-				Reasoning:     true,
-				Inputs:        []string{"text"},
-				ContextWindow: 1000000,
-				MaxTokens:     512000,
-				Thinking:      config.ThinkingConfig{Mode: "anthropic-adaptive", Efforts: []string{"low", "medium", "high"}, DefaultLevel: "high"},
-			}},
-		},
-		{
-			ID:      "qwen",
-			Name:    "Qwen",
-			Enabled: true,
-			API:     "anthropic-messages",
-			BaseURL: "https://api.qwen.example.com",
-			APIKey:  config.NewSecret("sk-qw"),
-			Models: []config.ModelConfig{{
-				ID:            "qwen4-max",
-				Alias:         "qwen4-max",
-				Name:          "Qwen 4 Max",
-				Enabled:       true,
-				Reasoning:     true,
-				Inputs:        []string{"text", "image", "video"},
-				ContextWindow: 1000000,
-				MaxTokens:     393216,
-				Thinking:      config.ThinkingConfig{Mode: "anthropic-adaptive", Efforts: []string{"low", "high", "xhigh"}, DefaultLevel: "high"},
-			}},
+			Models: []config.ModelConfig{
+				{
+					ID:            "MiniMax-M3.1-Flash",
+					Alias:         "minimax-m3.1-flash",
+					Name:          "MiniMax M3.1 Flash",
+					Enabled:       true,
+					Reasoning:     true,
+					Inputs:        []string{"text"},
+					ContextWindow: 1000000,
+					MaxTokens:     512000,
+					Thinking:      config.ThinkingConfig{Mode: "enabled", Efforts: []string{"low", "medium", "high"}, DefaultLevel: "high"},
+				},
+				{
+					ID:            "qwen4-max",
+					Alias:         "qwen4-max",
+					Name:          "Qwen 4 Max",
+					Enabled:       true,
+					Reasoning:     true,
+					Inputs:        []string{"text", "image", "video"},
+					ContextWindow: 1000000,
+					MaxTokens:     393216,
+					Thinking:      config.ThinkingConfig{Mode: "enabled", Efforts: []string{"low", "high", "xhigh"}, DefaultLevel: "high"},
+				},
+			},
 		},
 	}
 	if err := store.Save(cfg); err != nil {
@@ -168,7 +162,7 @@ func TestCloudCodeListExperimentsInjectsBYOMExecutors(t *testing.T) {
 		ID:      "qwen",
 		Name:    "Qwen",
 		Enabled: true,
-		API:     "anthropic-messages",
+		API:     "openai-compatible",
 		BaseURL: "https://api.qwen.example.com",
 		APIKey:  config.NewSecret("sk-qw"),
 		Models: []config.ModelConfig{{
@@ -253,7 +247,7 @@ func TestAICodeFetchConfigInjectsBYOMExecutors(t *testing.T) {
 		ID:      "minimax",
 		Name:    "Minimax",
 		Enabled: true,
-		API:     "anthropic-messages",
+		API:     "openai-compatible",
 		BaseURL: "https://api.minimax.example.com",
 		APIKey:  config.NewSecret("sk-mm"),
 		Models: []config.ModelConfig{{
@@ -335,7 +329,7 @@ func TestSanitizeCloudCodeRequestBody(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, stripped, modified := sanitizeCloudCodeRequestBody([]byte(tt.body), "")
+			out, stripped, modified, _ := sanitizeCloudCodeRequestBody([]byte(tt.body), "")
 			if stripped || !modified {
 				t.Fatalf("want modified without stripping encoding; got stripped=%v modified=%v", stripped, modified)
 			}
@@ -354,12 +348,12 @@ func TestSanitizeCloudCodeRequestBody(t *testing.T) {
 
 func TestSanitizeCloudCodeRequestBodyPreservesNativeSignatureAndFastPath(t *testing.T) {
 	raw := []byte(` { "parts" : [{"thoughtSignature":"native-google-signature"}] } `)
-	out, stripped, modified := sanitizeCloudCodeRequestBody(raw, "")
+	out, stripped, modified, _ := sanitizeCloudCodeRequestBody(raw, "")
 	if stripped || modified || string(out) != string(raw) {
 		t.Fatalf("native or unchanged body should be forwarded byte-for-byte: stripped=%v modified=%v out=%q", stripped, modified, out)
 	}
 	plain := []byte(`{"prompt":"no signature"}`)
-	out, stripped, modified = sanitizeCloudCodeRequestBody(plain, "")
+	out, stripped, modified, _ = sanitizeCloudCodeRequestBody(plain, "")
 	if stripped || modified || string(out) != string(plain) {
 		t.Fatalf("signature-free fast path changed body: stripped=%v modified=%v out=%q", stripped, modified, out)
 	}
@@ -644,7 +638,7 @@ func TestInjectBYOMModelsRespectsDefaultEffort(t *testing.T) {
 			Enabled:   true,
 			Reasoning: true,
 			Thinking: config.ThinkingConfig{
-				Mode:         "anthropic-adaptive",
+				Mode:         "enabled",
 				Efforts:      []string{"low", "medium", "high"},
 				DefaultLevel: "medium",
 			},

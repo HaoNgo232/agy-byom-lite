@@ -12,12 +12,12 @@ import (
 func sampleProviders() []ProviderConfig {
 	return []ProviderConfig{
 		{
-			ID:       "minimax",
-			Name:     "Minimax",
+			ID:       "main",
+			Name:     "Main OpenAI-Compatible",
 			Enabled:  true,
-			API:      "anthropic-messages",
-			BaseURL:  "https://api.minimax.example.com",
-			AuthType: "apiKey",
+			API:      "openai-compatible",
+			BaseURL:  "https://api.example.com/v1",
+			AuthType: "bearer",
 			APIKey:   NewSecret("sk-test-minimax-secret-123456"),
 			Source:   "manual",
 			Models: []ModelConfig{
@@ -29,7 +29,7 @@ func sampleProviders() []ProviderConfig {
 					Inputs:    []string{"text"},
 					Reasoning: true,
 					Thinking: ThinkingConfig{
-						Mode:         "anthropic-adaptive",
+						Mode:         "enabled",
 						Efforts:      []string{"minimal", "low", "medium", "high", "xhigh", "max"},
 						DefaultLevel: "high",
 					},
@@ -37,18 +37,6 @@ func sampleProviders() []ProviderConfig {
 					MaxTokens:     512000,
 					SupportsTools: true,
 				},
-			},
-		},
-		{
-			ID:       "qwen",
-			Name:     "Qwen",
-			Enabled:  true,
-			API:      "anthropic-messages",
-			BaseURL:  "https://api.qwen.example.com",
-			AuthType: "apiKey",
-			APIKey:   NewSecret("sk-test-qwen-secret-987654"),
-			Source:   "manual",
-			Models: []ModelConfig{
 				{
 					ID:        "qwen4-max",
 					Alias:     "qwen4-max",
@@ -57,7 +45,7 @@ func sampleProviders() []ProviderConfig {
 					Inputs:    []string{"text", "image", "video"},
 					Reasoning: true,
 					Thinking: ThinkingConfig{
-						Mode:         "anthropic-adaptive",
+						Mode:         "enabled",
 						Efforts:      []string{"low", "high", "xhigh"},
 						DefaultLevel: "high",
 					},
@@ -74,17 +62,17 @@ func TestAutoConfigureSmartRouting(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Providers = sampleProviders()
 	AutoConfigureSmartRouting(&cfg)
-	if cfg.Routing.TierMap["flash"] != "minimax/MiniMax-M3.1-Flash" {
-		t.Fatalf("expected flash tier -> minimax, got %q", cfg.Routing.TierMap["flash"])
+	if cfg.Routing.TierMap["flash"] != "main/MiniMax-M3.1-Flash" {
+		t.Fatalf("expected flash tier -> main/MiniMax-M3.1-Flash, got %q", cfg.Routing.TierMap["flash"])
 	}
-	if cfg.Routing.TierMap["pro"] != "qwen/qwen4-max" {
-		t.Fatalf("expected pro tier -> qwen, got %q", cfg.Routing.TierMap["pro"])
+	if cfg.Routing.TierMap["pro"] != "main/qwen4-max" {
+		t.Fatalf("expected pro tier -> main/qwen4-max, got %q", cfg.Routing.TierMap["pro"])
 	}
-	if cfg.Routing.MultimodalModel != "qwen/qwen4-max" {
-		t.Fatalf("expected multimodal -> qwen, got %q", cfg.Routing.MultimodalModel)
+	if cfg.Routing.MultimodalModel != "main/qwen4-max" {
+		t.Fatalf("expected multimodal -> main/qwen4-max, got %q", cfg.Routing.MultimodalModel)
 	}
-	if cfg.Routing.BackgroundModel != "minimax/MiniMax-M3.1-Flash" {
-		t.Fatalf("expected background -> minimax, got %q", cfg.Routing.BackgroundModel)
+	if cfg.Routing.BackgroundModel != "main/MiniMax-M3.1-Flash" {
+		t.Fatalf("expected background -> main/MiniMax-M3.1-Flash, got %q", cfg.Routing.BackgroundModel)
 	}
 }
 
@@ -179,9 +167,9 @@ func TestStoreLoadValidatesAndCustomHeadersMasked(t *testing.T) {
 		ID:            "p1",
 		Name:          "P1",
 		Enabled:       true,
-		API:           "anthropic-messages",
-		BaseURL:       "https://api.minimax.example.com",
-		AuthType:      "apiKey",
+		API:           "openai-compatible",
+		BaseURL:       "https://api.example.com/v1",
+		AuthType:      "bearer",
 		APIKey:        NewSecret("sk-real-secret-9999"),
 		CustomHeaders: map[string]string{"X-Gateway": "gw-secret-value-8888"},
 		Models:        []ModelConfig{{ID: "m1", Alias: "m1", Enabled: true}},
@@ -205,28 +193,61 @@ func TestStoreLoadValidatesAndCustomHeadersMasked(t *testing.T) {
 		t.Fatalf("expected CustomHeaders secret preserved, got %q", updated.Providers[0].CustomHeaders["X-Gateway"])
 	}
 
-	// New provider cannot persist masked placeholder as key
-	incoming.Providers = append(incoming.Providers, ProviderConfig{
+	// Lite enforces at most 1 provider
+	multi := store.Get()
+	multi.Providers = append(multi.Providers, ProviderConfig{
 		ID:       "p2",
 		Enabled:  true,
-		BaseURL:  "https://api.minimax.example.com",
-		AuthType: "apiKey",
-		APIKey:   NewSecret("sk-a••••9f2e"),
+		API:      "openai-compatible",
+		BaseURL:  "https://api.example.com/v1",
+		AuthType: "bearer",
+		APIKey:   NewSecret("sk-second-real-key"),
 		Models:   []ModelConfig{{ID: "m2", Alias: "m2", Enabled: true}},
 	})
-	if _, err := store.UpdateFromAPI(incoming); err == nil {
+	if err := ValidateConfig(&multi); err == nil || !strings.Contains(err.Error(), "at most 1 provider") {
+		t.Fatalf("expected multi-provider config to be rejected, got %v", err)
+	}
+
+	// New provider cannot persist masked placeholder as key
+	path3 := filepath.Join(dir, "config3.json")
+	store3, err := NewStore(path3)
+	if err != nil {
+		t.Fatalf("NewStore3: %v", err)
+	}
+	fresh := store3.Get()
+	fresh.Providers = []ProviderConfig{{
+		ID:       "p2",
+		Enabled:  true,
+		API:      "openai-compatible",
+		BaseURL:  "https://api.example.com/v1",
+		AuthType: "bearer",
+		APIKey:   NewSecret("sk-a••••9f2e"),
+		Models:   []ModelConfig{{ID: "m2", Alias: "m2", Enabled: true}},
+	}}
+	if _, err := store3.UpdateFromAPI(fresh); err == nil {
 		t.Fatalf("expected masked placeholder for new provider to be rejected")
 	}
 
-	// Generic provider API dialect aliases must normalize cleanly
-	if got := NormalizeAPIType("openai-completions"); got != "openai-compatible" {
-		t.Fatalf("expected openai-completions -> openai-compatible, got %q", got)
+	// OpenAI-compatible dialect aliases normalize to openai-compatible; others are rejected by ValidateConfig
+	for _, alias := range []string{"", "openai", "openai-compatible", "openai-completions", "chat-completions"} {
+		if got := NormalizeAPIType(alias); got != "openai-compatible" {
+			t.Fatalf("expected %q -> openai-compatible, got %q", alias, got)
+		}
 	}
-	if got := NormalizeAPIType("responses"); got != "openai-responses" {
-		t.Fatalf("expected responses -> openai-responses, got %q", got)
-	}
-	if got := NormalizeAPIType("anthropic"); got != "anthropic-messages" {
-		t.Fatalf("expected anthropic -> anthropic-messages, got %q", got)
+	for _, rejected := range []string{"anthropic", "anthropic-messages", "responses", "openai-responses", "gemini-native", "kiro"} {
+		cfgBad := DefaultConfig()
+		cfgBad.Providers = []ProviderConfig{{
+			ID:       "p-bad",
+			Enabled:  true,
+			API:      NormalizeAPIType(rejected),
+			BaseURL:  "https://api.example.com/v1",
+			AuthType: "bearer",
+			APIKey:   NewSecret("sk-test"),
+			Models:   []ModelConfig{{ID: "m1", Alias: "m1", Enabled: true}},
+		}}
+		if err := ValidateConfig(&cfgBad); err == nil {
+			t.Fatalf("expected dialect %q to be rejected by ValidateConfig", rejected)
+		}
 	}
 }
 
@@ -239,12 +260,12 @@ func TestLegacySourceAndTagSanitizedOnLoad(t *testing.T) {
   "server": {"host": "127.0.0.1", "port": 24180},
   "providers": [
     {
-      "id": "minimax",
-      "name": "Minimax",
+      "id": "main",
+      "name": "Main",
       "enabled": true,
-      "api": "anthropic-messages",
-      "baseUrl": "https://api.minimax.example.com",
-      "auth": "apiKey",
+      "api": "openai-compatible",
+      "baseUrl": "https://api.example.com/v1",
+      "auth": "bearer",
       "apiKey": "sk-legacy-secret-123456",
       "source": "omp",
       "models": [
@@ -263,24 +284,6 @@ func TestLegacySourceAndTagSanitizedOnLoad(t *testing.T) {
           "tags": ["OMP"]
         }
       ]
-    },
-    {
-      "id": "ollama",
-      "name": "Ollama",
-      "enabled": true,
-      "api": "openai-compatible",
-      "baseUrl": "http://127.0.0.1:11434/v1",
-      "auth": "none",
-      "source": "local",
-      "models": [
-        {
-          "id": "llama3.3",
-          "alias": "llama3.3",
-          "name": "Llama 3.3",
-          "enabled": true,
-          "tags": ["local"]
-        }
-      ]
     }
   ]
 }`
@@ -293,8 +296,8 @@ func TestLegacySourceAndTagSanitizedOnLoad(t *testing.T) {
 		t.Fatalf("NewStore: %v", err)
 	}
 	cfg := store.Get()
-	if len(cfg.Providers) != 2 {
-		t.Fatalf("expected 2 providers preserved, got %d", len(cfg.Providers))
+	if len(cfg.Providers) != 1 {
+		t.Fatalf("expected 1 provider preserved, got %d", len(cfg.Providers))
 	}
 
 	mm := cfg.Providers[0]
@@ -312,14 +315,6 @@ func TestLegacySourceAndTagSanitizedOnLoad(t *testing.T) {
 	}
 	if len(mm.Models[1].Tags) != 0 {
 		t.Fatalf("expected model 1 tags empty after stripping legacy tag, got %v", mm.Models[1].Tags)
-	}
-
-	local := cfg.Providers[1]
-	if local.Source != "local" {
-		t.Fatalf("expected local source untouched, got %q", local.Source)
-	}
-	if got := strings.Join(local.Models[0].Tags, ","); got != "local" {
-		t.Fatalf("expected local tag untouched, got %v", local.Models[0].Tags)
 	}
 
 	// Saving persists the cleaned metadata while preserving secrets.

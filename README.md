@@ -1,109 +1,78 @@
-# agy-byom-lite
+# Antigravity BYOM Lite
 
-Local loopback gateway (`127.0.0.1:24180`) and minimal Studio UI for connecting a single OpenAI-compatible provider (such as **9Router**, Ollama, LM Studio, or vLLM) into Google Antigravity (Desktop App 2.0, IDE, and CLI).
+Connect a single OpenAI-compatible provider (such as **9Router**, Ollama, LM Studio, or vLLM) to Google Antigravity via a tiny local gateway (`127.0.0.1:24180`) and minimal Studio UI. Native Gemini and Claude models continue to pass through untouched.
 
-## Features
+## Quick Install (Windows)
 
-- **Minimal Single-Provider UI (`/studio` & Sidecar):** Enter **Base URL**, **API Key**, click **Fetch Models**, tick the models you want to expose in Antigravity, and **Save & Sync**.
-- **Native Models Untouched:** Requests to native Gemini / Claude models pass through directly using your Antigravity session. Selected BYOM models appear alongside them via CloudCode catalog injection.
-- **Windows System Tray & Desktop Shortcut:** Custom tray icon (`cmd/agy-byom/tray_windows.go`) with **Open BYOM Studio**, **Launch Antigravity**, and **Quit**; `install` also creates a tinted **Antigravity (BYOM)** shortcut on the Desktop.
-- **Agent-Friendly CLI (`agy-byom lite`):** Manage URL, key, enabled models, and `contextWindow` / `maxTokens` directly from the terminal.
+No Go or Git required.
 
-## Installation (Windows)
+### Option 1: Download & Double-Click (Recommended)
 
-### Quick Install (One-Liner)
+1. Download **`agy-byom-lite.exe`** from [GitHub Releases](https://github.com/HaoNgo232/agy-byom-lite/releases/latest).
+2. Double-click **`agy-byom-lite.exe`**. It installs itself, starts the background gateway and system tray icon, and opens BYOM Studio.
 
-Requires [Git](https://git-scm.com/) and [Go](https://go.dev/dl/) 1.22+:
+### Option 2: PowerShell One-Liner
+
+Downloads the latest release, verifies its SHA-256 checksum, and runs the installer:
 
 ```powershell
 irm https://raw.githubusercontent.com/HaoNgo232/agy-byom-lite/main/install.ps1 | iex
 ```
 
-### Manual Install
-
-#### Prerequisites
-- [Go](https://go.dev/dl/) 1.22+
-- Google Antigravity installed
-
-### 1. Clone & Build
+To install a specific release tag:
 
 ```powershell
-git clone git@github.com:HaoNgo232/agy-byom-lite.git
-cd agy-byom-lite
-
-# Sync embedded plugin assets
-Remove-Item -Recurse -Force internal\plugin\dist -ErrorAction SilentlyContinue
-Copy-Item -Recurse -Force plugin internal\plugin\dist
-
-# Build Windows binary
-go build -trimpath -ldflags="-s -w" -o agy-byom.exe .\cmd\agy-byom
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/HaoNgo232/agy-byom-lite/main/install.ps1))) -Version v1.5.0
 ```
 
-### 2. Install Binary, Startup Service, Plugin & Desktop Shortcut
+## Everyday Use
+
+- **Use your normal Antigravity icon.** There is no extra BYOM Desktop shortcut to manage — launching Antigravity as usual picks up your configured models.
+- **First run:** BYOM Studio opens automatically at `http://127.0.0.1:24180/studio`. Enter your **Base URL** (for example `http://localhost:20128/v1`) and **API Key**, click **Fetch Models**, tick the models you want, and click **Save & Sync**.
+- **Restart banner:** If Antigravity was already running before a configuration or gateway update, Studio displays a **Restart Antigravity** banner so stale sessions can be refreshed in one click.
+- **System Tray:**
+  - **Left-click** — Open BYOM Studio.
+  - **Right-click** — **Open Studio**, **Restart Antigravity**, **Start with Windows**, **Check for Updates**, **Uninstall**, or **Quit**.
+- **Uninstall:** Remove **Antigravity BYOM Lite** from **Windows Settings → Apps → Installed apps**, choose **Uninstall** from the tray menu, or run `agy-byom uninstall` (add `--purge` to also delete your saved config, metrics, and plugin).
+
+## CLI Reference
 
 ```powershell
-# Copy binary to User bin directory & add to PATH (optional if running from repo)
-$binDir = "$env:LOCALAPPDATA\agy-byom\bin"
-New-Item -ItemType Directory -Force -Path $binDir | Out-Null
-Copy-Item -Force .\agy-byom.exe "$binDir\agy-byom.exe"
-
-# Install background startup launcher, start gateway, and create Desktop shortcut "Antigravity (BYOM)"
-& "$binDir\agy-byom.exe" install
-
-# Install BYOM Studio plugin into ~/.gemini/config/plugins/agy-byom
-& "$binDir\agy-byom.exe" install-plugin
-```
-
-*(Optional)* To keep the System Tray gateway running independently of terminal sessions and auto-start on Windows logon via Task Scheduler:
-
-```powershell
-Copy-Item -Force "$binDir\agy-byom.exe" "$binDir\agy-byom-tray.exe"
-$vbs = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\agy-byom.vbs"
-@"
-Set WshShell = CreateObject("WScript.Shell")
-WshShell.Run """$binDir\agy-byom-tray.exe"" serve", 0, False
-"@ | Set-Content -Path $vbs -Encoding ASCII
-
-$action = New-ScheduledTaskAction -Execute "wscript.exe" -Argument "`"$vbs`""
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
-Register-ScheduledTask -TaskName "BYOM-Lite" -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
-Start-ScheduledTask -TaskName "BYOM-Lite"
-```
-
-### 3. Configure Provider & Models
-
-**Option A — Via UI:**
-1. Open **http://127.0.0.1:24180/studio** (or click **Open BYOM Studio** from the System Tray icon, or open **BYOM Studio** inside Antigravity).
-2. Enter your **Base URL** (e.g. `http://localhost:20128/v1`) and **API Key** → click **Fetch Models**.
-3. Tick the models you want shown in Antigravity → click **Save & Sync**.
-
-**Option B — Via CLI:**
-```powershell
-agy-byom lite setup --url http://localhost:20128/v1 --key sk-... --models model-a,model-b --context 128000 --max-tokens 16384
-```
-
-### 4. Launch Antigravity
-
-- Fully quit any running Antigravity instance (including from the System Tray).
-- Double-click the **`Antigravity (BYOM)`** shortcut on your Desktop (tinted purple icon) — or click **Launch Antigravity** from the **BYOM Lite** tray icon.
-
-## CLI Quick Reference
-
-```powershell
-# Inspect current provider, enabled models, context window, and sync status
+# Inspect current provider, enabled models, and Antigravity sync state
 agy-byom lite status [--json]
 
 # Configure provider, fetch /v1/models, enable selected models, and sync
 agy-byom lite setup --url http://localhost:20128/v1 --key sk-... --models model-a,model-b --context 128000 --max-tokens 16384
 
-# Enable/disable models or update contextWindow / maxTokens
+# Enable/disable models or tune contextWindow / maxTokens
 agy-byom lite models --enable model-c --disable model-a
 agy-byom lite models --model model-c --context 200000 --max-tokens 32768
 
-# Run gateway manually (Windows shows System Tray unless --no-tray is passed)
-agy-byom serve [--no-tray]
+# Run gateway manually (--no-tray hides the Windows tray icon; --supervise enables crash recovery)
+agy-byom serve [--no-tray] [--supervise]
 
-# Uninstall service, Desktop shortcut, and settings (--purge also deletes config vault & plugin)
+# Health check, live status, and uninstall
+agy-byom doctor [--json]
+agy-byom status
 agy-byom uninstall [--purge]
 ```
+
+## Building from Source (Developers)
+
+Requires **Go 1.26+**.
+
+```powershell
+# Sync embedded plugin assets
+Remove-Item -Recurse -Force internal\plugin\dist -ErrorAction SilentlyContinue
+Copy-Item -Recurse -Force plugin internal\plugin\dist
+
+# Optional: embed Windows icon, manifest, and version metadata
+go install github.com/tc-hib/go-winres@latest
+go-winres make --in cmd/agy-byom/winres/winres.json --out cmd/agy-byom/rsrc --arch amd64 --product-version 1.5.0 --file-version 1.5.0
+
+# Run tests and build GUI executable (or omit -H windowsgui for a console build)
+go test ./...
+go build -trimpath -ldflags="-s -w -H windowsgui -X agy-byom/internal/version.Version=1.5.0" -o agy-byom-lite.exe ./cmd/agy-byom
+```
+
+If you have GNU `make` installed, `make build`, `make build-console`, `make test`, and `make clean` are also available.

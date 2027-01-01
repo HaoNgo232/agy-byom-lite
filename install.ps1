@@ -1,63 +1,85 @@
-$ErrorActionPreference = 'Stop'
+﻿param(
+    [string]$Version = 'latest'
+)
 
-foreach ($cmd in @('git', 'go')) {
-    if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) {
-        throw "Missing required tool '$cmd'. Install it first and re-run."
-    }
+$ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+$repoOwner = 'HaoNgo232'
+$repoName  = 'agy-byom-lite'
+$assetName = 'agy-byom-lite.exe'
+$sumsName  = 'SHA256SUMS.txt'
+
+$apiUrl = if ($Version -eq 'latest') {
+    "https://api.github.com/repos/$repoOwner/$repoName/releases/latest"
+} else {
+    "https://api.github.com/repos/$repoOwner/$repoName/releases/tags/$Version"
 }
 
-$repoUrl = 'https://github.com/HaoNgo232/agy-byom-lite.git'
-$binDir  = Join-Path $env:LOCALAPPDATA 'agy-byom\bin'
-$tmpDir  = Join-Path $env:TEMP ("agy-byom-lite-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$headers = @{
+    'User-Agent' = 'agy-byom-lite-installer'
+    'Accept'     = 'application/vnd.github+json'
+}
 
-Write-Host '==> Stopping existing BYOM-Lite service (if any)...'
-Stop-ScheduledTask -TaskName 'BYOM-Lite' -ErrorAction SilentlyContinue
-Get-Process -Name 'agy-byom*' -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep -Milliseconds 400
+$tmpDir = Join-Path $env:TEMP ("agy-byom-lite-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
 
 try {
-    Write-Host "==> Cloning $repoUrl..."
-    git clone --depth 1 $repoUrl $tmpDir | Out-Null
+    Write-Host "==> Checking GitHub Releases ($Version)..."
+    $release = Invoke-RestMethod -Uri $apiUrl -Headers $headers -TimeoutSec 30
 
-    Push-Location $tmpDir
-    try {
-        Remove-Item -Recurse -Force 'internal\plugin\dist' -ErrorAction SilentlyContinue
-        Copy-Item -Recurse -Force 'plugin' 'internal\plugin\dist'
-
-        New-Item -ItemType Directory -Force -Path $binDir | Out-Null
-        $cliExe  = Join-Path $binDir 'agy-byom.exe'
-        $trayExe = Join-Path $binDir 'agy-byom-tray.exe'
-
-        Write-Host '==> Building agy-byom.exe & agy-byom-tray.exe...'
-        go build -trimpath -ldflags='-s -w' -o $cliExe .\cmd\agy-byom
-        if ($LASTEXITCODE -ne 0) { throw 'go build agy-byom.exe failed' }
-
-        go build -trimpath -ldflags='-s -w -H windowsgui' -o $trayExe .\cmd\agy-byom
-        if ($LASTEXITCODE -ne 0) { throw 'go build agy-byom-tray.exe failed' }
-    } finally {
-        Pop-Location
+    $exeAsset = $release.assets | Where-Object { $_.name -eq $assetName } | Select-Object -First 1
+    if (-not $exeAsset) {
+        throw "Release '$($release.tag_name)' does not contain '$assetName'."
     }
 
-    Write-Host '==> Installing launcher, desktop shortcut & studio plugin...'
-    & (Join-Path $binDir 'agy-byom.exe') install
-    & (Join-Path $binDir 'agy-byom.exe') install-plugin
+    $sumsAsset = $release.assets | Where-Object { $_.name -eq $sumsName } | Select-Object -First 1
+    if (-not $sumsAsset) {
+        throw "Release '$($release.tag_name)' does not contain '$sumsName'."
+    }
 
-    Write-Host '==> Registering BYOM-Lite tray scheduled task...'
-    $vbs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\agy-byom.vbs'
-    New-Item -ItemType Directory -Force -Path (Split-Path $vbs) | Out-Null
-    @"
-Set WshShell = CreateObject("WScript.Shell")
-WshShell.Run """$binDir\agy-byom-tray.exe"" serve", 0, False
-"@ | Set-Content -Path $vbs -Encoding ASCII
+    $tmpExe  = Join-Path $tmpDir $assetName
+    $tmpSums = Join-Path $tmpDir $sumsName
 
-    $action    = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument "`"$vbs`""
-    $trigger   = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-    $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
-    Register-ScheduledTask -TaskName 'BYOM-Lite' -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
-    Start-ScheduledTask -TaskName 'BYOM-Lite'
+    Write-Host "==> Downloading $assetName ($($release.tag_name))..."
+    Invoke-WebRequest -Uri $exeAsset.browser_download_url -OutFile $tmpExe -UseBasicParsing -Headers @{ 'User-Agent' = 'agy-byom-lite-installer' }
+
+    Write-Host "==> Downloading $sumsName..."
+    Invoke-WebRequest -Uri $sumsAsset.browser_download_url -OutFile $tmpSums -UseBasicParsing -Headers @{ 'User-Agent' = 'agy-byom-lite-installer' }
+
+    Write-Host '==> Verifying SHA-256 checksum...'
+    $expectedHash = $null
+    foreach ($line in (Get-Content -Path $tmpSums)) {
+        if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') {
+            $hash = $matches[1].ToLowerInvariant()
+            $name = $matches[2].Trim()
+            if ($name -eq $assetName) {
+                $expectedHash = $hash
+                break
+            }
+        }
+    }
+    if (-not $expectedHash) {
+        throw "Could not find a SHA-256 entry for '$assetName' in $sumsName."
+    }
+
+    $actualHash = (Get-FileHash -Path $tmpExe -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actualHash -ne $expectedHash) {
+        throw "SHA-256 mismatch for $assetName!`n  Expected: $expectedHash`n  Actual:   $actualHash"
+    }
+    Write-Host "    Checksum OK: $actualHash" -ForegroundColor Green
+
+    Write-Host '==> Installing Antigravity BYOM Lite...'
+    $proc = Start-Process -FilePath $tmpExe -ArgumentList 'install', '--open-studio' -Wait -PassThru
+    if ($proc.ExitCode -ne 0) {
+        throw "Installer exited with code $($proc.ExitCode)."
+    }
 
     Write-Host ''
-    Write-Host 'Done! Open http://127.0.0.1:24180/studio to configure, then launch "Antigravity (BYOM)" from your Desktop.' -ForegroundColor Green
+    Write-Host 'Antigravity BYOM Lite is installed and running!' -ForegroundColor Green
+    Write-Host '  - BYOM Studio should open automatically (or click the tray icon).'
+    Write-Host '  - Open Antigravity using your normal icon — no extra shortcut needed.'
+    Write-Host '  - Uninstall anytime from Windows Settings > Apps > Installed apps.'
 } finally {
     Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue
 }

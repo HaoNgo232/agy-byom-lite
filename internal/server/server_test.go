@@ -28,46 +28,45 @@ func isolateServerTestUserEnv(t *testing.T, home string) {
 	t.Setenv("ZDOTDIR", "")
 }
 
-func TestEndToEndGeminiToAnthropicProxyAndUI(t *testing.T) {
-	// 1. Spin up mock Anthropic Messages upstream (both unary and SSE)
+func TestEndToEndGeminiToOpenAIProxyAndUI(t *testing.T) {
+	// 1. Spin up mock OpenAI-compatible upstream (both unary and SSE)
 	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/messages" {
+		if r.URL.Path != "/v1/chat/completions" {
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}
-		if r.Header.Get("x-api-key") != "sk-secret-unit-test" {
+		if r.Header.Get("Authorization") != "Bearer sk-secret-unit-test" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		var req protocol.AnthropicRequest
+		var req protocol.OpenAIRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		if req.Stream {
 			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_s1\",\"usage\":{\"input_tokens\":50,\"cache_read_input_tokens\":40}}}\n\n")
-			_, _ = io.WriteString(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\"}}\n\n")
-			_, _ = io.WriteString(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello from \"}}\n\n")
-			_, _ = io.WriteString(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\""+req.Model+"\"}}\n\n")
-			_, _ = io.WriteString(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":12}}\n\n")
-			_, _ = io.WriteString(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+			_, _ = io.WriteString(w, "data: {\"id\":\"chat_s1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hello from \"}}]}\n\n")
+			_, _ = io.WriteString(w, "data: {\"id\":\"chat_s1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\""+req.Model+"\"}}]}\n\n")
+			_, _ = io.WriteString(w, "data: {\"id\":\"chat_s1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":12}}\n\n")
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(protocol.AnthropicResponse{
-			ID:         "msg_u1",
-			Type:       "message",
-			Role:       "assistant",
-			Model:      req.Model,
-			StopReason: "end_turn",
-			Content:    []protocol.AnthropicContentBlock{{Type: "text", Text: "Unary reply from " + req.Model}},
-			Usage:      protocol.AnthropicUsage{InputTokens: 30, OutputTokens: 10, CacheReadInputTokens: 20},
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":    "chat_u1",
+			"model": req.Model,
+			"choices": []map[string]any{{
+				"index":         0,
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": "Unary reply from " + req.Model},
+			}},
+			"usage": map[string]any{"prompt_tokens": 30, "completion_tokens": 10},
 		})
 	}))
 	defer mockUpstream.Close()
 
-	// 2. Configure agy-byom server pointing to mock loopback upstream
+	// 2. Configure agy-byom server pointing to single OpenAI-compatible provider with 2 models
 	dir := t.TempDir()
 	store, err := config.NewStore(filepath.Join(dir, "config.json"))
 	if err != nil {
@@ -76,42 +75,35 @@ func TestEndToEndGeminiToAnthropicProxyAndUI(t *testing.T) {
 	cfg := store.Get()
 	cfg.Providers = []config.ProviderConfig{
 		{
-			ID:       "minimax",
-			Name:     "Minimax",
+			ID:       "openai-1",
+			Name:     "OpenAI Provider",
 			Enabled:  true,
-			API:      "anthropic-messages",
+			API:      "openai-compatible",
 			BaseURL:  mockUpstream.URL,
-			AuthType: "apiKey",
+			AuthType: "bearer",
 			APIKey:   config.NewSecret("sk-secret-unit-test"),
-			Models: []config.ModelConfig{{
-				ID:            "MiniMax-M3.1-Flash",
-				Alias:         "minimax-m3.1-flash",
-				Name:          "MiniMax M3.1 Flash",
-				Enabled:       true,
-				Inputs:        []string{"text"},
-				SupportsTools: true,
-				ContextWindow: 1000000,
-				MaxTokens:     512000,
-			}},
-		},
-		{
-			ID:       "qwen",
-			Name:     "Qwen",
-			Enabled:  true,
-			API:      "anthropic-messages",
-			BaseURL:  mockUpstream.URL,
-			AuthType: "apiKey",
-			APIKey:   config.NewSecret("sk-secret-unit-test"),
-			Models: []config.ModelConfig{{
-				ID:            "qwen4-max",
-				Alias:         "qwen4-max",
-				Name:          "Qwen 4 Max",
-				Enabled:       true,
-				Inputs:        []string{"text", "image", "video"},
-				SupportsTools: true,
-				ContextWindow: 1000000,
-				MaxTokens:     393216,
-			}},
+			Models: []config.ModelConfig{
+				{
+					ID:            "MiniMax-M3.1-Flash",
+					Alias:         "minimax-m3.1-flash",
+					Name:          "MiniMax M3.1 Flash",
+					Enabled:       true,
+					Inputs:        []string{"text"},
+					SupportsTools: true,
+					ContextWindow: 1000000,
+					MaxTokens:     512000,
+				},
+				{
+					ID:            "qwen4-max",
+					Alias:         "qwen4-max",
+					Name:          "Qwen 4 Max",
+					Enabled:       true,
+					Inputs:        []string{"text", "image", "video"},
+					SupportsTools: true,
+					ContextWindow: 1000000,
+					MaxTokens:     393216,
+				},
+			},
 		},
 	}
 	config.AutoConfigureSmartRouting(&cfg)
@@ -203,7 +195,7 @@ func TestEndToEndGeminiToAnthropicProxyAndUI(t *testing.T) {
 
 func TestAdminSecurityHardeningAndTelemetryRedaction(t *testing.T) {
 	echoUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/redirect-meta/v1/messages" {
+		if r.URL.Path == "/redirect-meta/v1/chat/completions" {
 			http.Redirect(w, r, "https://169.254.169.254/latest/meta-data", http.StatusFound)
 			return
 		}
@@ -221,9 +213,9 @@ func TestAdminSecurityHardeningAndTelemetryRedaction(t *testing.T) {
 		ID:            "mm",
 		Name:          "MM",
 		Enabled:       true,
-		API:           "anthropic-messages",
+		API:           "openai-compatible",
 		BaseURL:       echoUpstream.URL,
-		AuthType:      "apiKey",
+		AuthType:      "bearer",
 		APIKey:        config.NewSecret("sk-mm-secret-9999"),
 		CustomHeaders: map[string]string{"X-Gateway-Token": "tok-super-secret-header-123"},
 		Models: []config.ModelConfig{{
@@ -465,82 +457,34 @@ func TestDiscoverModelsDraftProbeAndSyncSave(t *testing.T) {
 	}
 }
 
-func TestTestToolsAndDetectLocalAndResponsesProxy(t *testing.T) {
-	mockAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/v1/responses" {
-			_, _ = io.WriteString(w, `{"id":"resp_1","status":"completed","output":[{"type":"function_call","call_id":"call_1","name":"ping_check","arguments":"{\"message\":\"ok\"}"}],"usage":{"input_tokens":12,"output_tokens":6}}`)
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer mockAPI.Close()
-
+func TestRemovedLegacyEndpointsReturn404(t *testing.T) {
 	dir := t.TempDir()
 	store, err := config.NewStore(filepath.Join(dir, "config.json"))
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
-	cfg := store.Get()
-	cfg.Providers = []config.ProviderConfig{{
-		ID:       "openai-resp",
-		Name:     "OpenAI Responses",
-		Enabled:  true,
-		API:      "openai-responses",
-		BaseURL:  mockAPI.URL + "/v1",
-		AuthType: "bearer",
-		APIKey:   config.NewSecret("sk-resp-test"),
-		Models: []config.ModelConfig{{
-			ID: "gpt-5.4", Alias: "gpt-5.4", Name: "GPT 5.4", Enabled: true, SupportsTools: true,
-		}},
-	}}
-	if err := store.Save(cfg); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-
 	srv := New(store, telemetry.NewStore(filepath.Join(dir, "data")))
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	// 1. Test tools probe on openai-responses provider
-	ttRes, err := http.Post(ts.URL+"/api/v1/providers/test-tools", "application/json", strings.NewReader(`{
-		"providerId":"openai-resp",
-		"modelId":"gpt-5.4"
-	}`))
-	if err != nil {
-		t.Fatalf("test-tools: %v", err)
-	}
-	var ttOut struct {
-		OK         bool   `json:"ok"`
-		ToolCalled bool   `json:"toolCalled"`
-		ToolName   string `json:"toolName"`
-	}
-	_ = json.NewDecoder(ttRes.Body).Decode(&ttOut)
-	ttRes.Body.Close()
-	if !ttOut.OK || !ttOut.ToolCalled || ttOut.ToolName != "ping_check" {
-		t.Fatalf("expected tool probe OK with ping_check, got %+v", ttOut)
-	}
-
-	// 2. Detect local returns 200 OK JSON
-	dlRes, err := http.Get(ts.URL + "/api/v1/providers/detect-local")
-	if err != nil {
-		t.Fatalf("detect-local: %v", err)
-	}
-	dlRes.Body.Close()
-	if dlRes.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 from detect-local, got %d", dlRes.StatusCode)
-	}
-
-	// 3. Gemini unary proxy dispatches openai-responses cleanly
-	gRes, err := http.Post(ts.URL+"/v1beta/models/gpt-5.4:generateContent", "application/json", strings.NewReader(`{
-		"contents":[{"role":"user","parts":[{"text":"Ping"}]}]
-	}`))
-	if err != nil {
-		t.Fatalf("responses proxy: %v", err)
-	}
-	defer gRes.Body.Close()
-	if gRes.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 from responses proxy, got %d", gRes.StatusCode)
+	for _, ep := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/api/v1/providers/test-tools"},
+		{http.MethodGet, "/api/v1/providers/detect-local"},
+		{http.MethodGet, "/api/v1/chatgpt/accounts"},
+		{http.MethodPost, "/api/v1/kiro/signin"},
+	} {
+		req, _ := http.NewRequest(ep.method, ts.URL+ep.path, nil)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", ep.method, ep.path, err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusNotFound {
+			t.Fatalf("expected 404 on removed endpoint %s %s, got %d", ep.method, ep.path, res.StatusCode)
+		}
 	}
 }
 

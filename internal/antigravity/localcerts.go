@@ -5,9 +5,11 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -16,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -66,14 +69,8 @@ func EnsureLocalCerts(dir string) (LocalCertPaths, error) {
 	}
 
 	bundleCandidate := filepath.Join(dir, "ca-bundle.pem")
-	if sysPEM := readSystemCABundle(bundleCandidate); len(sysPEM) > 0 {
-		var buf bytes.Buffer
-		buf.Write(sysPEM)
-		if sysPEM[len(sysPEM)-1] != '\n' {
-			buf.WriteByte('\n')
-		}
-		buf.Write(caPEM)
-		if err := writeFileIfChanged(bundleCandidate, buf.Bytes(), 0o644); err != nil {
+	if combined := buildCombinedCABundle(bundleCandidate, caPEM); len(combined) > 0 {
+		if err := writeFileIfChanged(bundleCandidate, combined, 0o644); err != nil {
 			return LocalCertPaths{}, fmt.Errorf("write ca-bundle.pem: %w", err)
 		}
 		paths.BundlePath = bundleCandidate
@@ -227,21 +224,104 @@ func leafValid(certPath, keyPath string, caCert *x509.Certificate) bool {
 	return err == nil
 }
 
-func readSystemCABundle(excludePath string) []byte {
-	var candidates []string
-	if envPath := os.Getenv("SSL_CERT_FILE"); envPath != "" && envPath != excludePath {
-		candidates = append(candidates, envPath)
+func buildCombinedCABundle(excludePath string, caPEM []byte) []byte {
+	seen := make(map[string]bool)
+	var buf bytes.Buffer
+
+	appendUniquePEMCerts := func(raw []byte) {
+		for {
+			block, rest := pem.Decode(raw)
+			if block == nil {
+				return
+			}
+			if block.Type == "CERTIFICATE" {
+				fp := certFingerprint(block.Bytes)
+				if !seen[fp] {
+					seen[fp] = true
+					_ = pem.Encode(&buf, block)
+				}
+			}
+			raw = rest
+		}
 	}
-	candidates = append(candidates, systemCABundleCandidates...)
-	for _, p := range candidates {
-		if p == "" || p == excludePath {
+
+	hasBase := false
+	envPath := strings.TrimSpace(os.Getenv("SSL_CERT_FILE"))
+	if envPath != "" && !samePath(envPath, excludePath) {
+		if raw, err := os.ReadFile(envPath); err == nil && len(raw) > 0 {
+			hasBase = true
+			buf.Write(raw)
+			if raw[len(raw)-1] != '\n' {
+				buf.WriteByte('\n')
+			}
+			for _, der := range parsePEMCertificates(raw) {
+				seen[certFingerprint(der)] = true
+			}
+		}
+	}
+
+	var osPEM []byte
+	for _, p := range systemCABundleCandidates {
+		if p == "" || samePath(p, excludePath) || (envPath != "" && samePath(p, envPath)) {
 			continue
 		}
 		if raw, err := os.ReadFile(p); err == nil && len(raw) > 0 {
-			return raw
+			osPEM = raw
+			break
 		}
 	}
-	return nil
+	if len(osPEM) == 0 {
+		osPEM = readPlatformSystemCABundle()
+	}
+	if len(osPEM) > 0 {
+		hasBase = true
+		appendUniquePEMCerts(osPEM)
+	}
+
+	if !hasBase {
+		return nil
+	}
+
+	if len(parsePEMCertificates(caPEM)) == 0 {
+		buf.Write(caPEM)
+	} else {
+		appendUniquePEMCerts(caPEM)
+	}
+	return buf.Bytes()
+}
+
+func samePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	ca := filepath.Clean(a)
+	cb := filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(ca, cb)
+	}
+	return ca == cb
+}
+
+// certFingerprint is the SHA-256 of the DER encoding; two certificates are
+// the same certificate iff their DER encodings match.
+func certFingerprint(der []byte) string {
+	sum := sha256.Sum256(der)
+	return hex.EncodeToString(sum[:])
+}
+
+// parsePEMCertificates extracts every CERTIFICATE block's DER bytes from raw.
+func parsePEMCertificates(raw []byte) [][]byte {
+	var ders [][]byte
+	for {
+		block, rest := pem.Decode(raw)
+		if block == nil {
+			return ders
+		}
+		if block.Type == "CERTIFICATE" {
+			ders = append(ders, block.Bytes)
+		}
+		raw = rest
+	}
 }
 
 func randomSerial() (*big.Int, error) {

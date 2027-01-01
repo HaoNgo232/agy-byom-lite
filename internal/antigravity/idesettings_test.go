@@ -18,7 +18,7 @@ func ideTestConfig(t *testing.T, settingsPath string) config.Config {
 		ID:      "demo",
 		Name:    "Demo",
 		Enabled: true,
-		API:     "anthropic-messages",
+		API:     "openai-compatible",
 		BaseURL: "https://api.demo.example.com",
 		APIKey:  config.NewSecret("sk-demo"),
 		Models: []config.ModelConfig{{

@@ -1,15 +1,13 @@
-BINARY := agy-byom
-DIST_DIR := dist
+BINARY         := agy-byom-lite.exe
+CONSOLE_BINARY := agy-byom-console.exe
+DIST_DIR       := dist
+VERSION        ?=
 
-.PHONY: all build test clean cross install-local setup sync-plugin
+VERSION_FLAG := $(if $(VERSION), -X agy-byom/internal/version.Version=$(VERSION),)
+
+.PHONY: all sync-plugin build build-console test clean
 
 all: test build
-
-test: sync-plugin
-	go test -v -race ./...
-
-setup:
-	bash ./install.sh
 
 # Keep the embedded plugin copy (used by release binaries) in sync with plugin/.
 sync-plugin:
@@ -18,22 +16,13 @@ sync-plugin:
 	cp -r plugin/. internal/plugin/dist/
 
 build: sync-plugin
-	go build -trimpath -ldflags="-s -w" -o $(BINARY) ./cmd/agy-byom
+	go build -trimpath -ldflags="-s -w -H windowsgui$(VERSION_FLAG)" -o $(BINARY) ./cmd/agy-byom
 
-install-local: build
-	mkdir -p ~/.local/bin
-	install -m 755 $(BINARY) ~/.local/bin/$(BINARY)
-	@echo "Installed to ~/.local/bin/$(BINARY)"
+build-console: sync-plugin
+	go build -trimpath -ldflags="-s -w$(VERSION_FLAG)" -o $(CONSOLE_BINARY) ./cmd/agy-byom
 
-cross: sync-plugin
-	mkdir -p $(DIST_DIR)
-	GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o $(DIST_DIR)/$(BINARY)-linux-amd64   ./cmd/agy-byom
-	GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o $(DIST_DIR)/$(BINARY)-linux-arm64   ./cmd/agy-byom
-	GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o $(DIST_DIR)/$(BINARY)-darwin-arm64  ./cmd/agy-byom
-	GOOS=darwin  GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o $(DIST_DIR)/$(BINARY)-darwin-amd64  ./cmd/agy-byom
-	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o $(DIST_DIR)/$(BINARY)-windows-amd64.exe ./cmd/agy-byom
-	cd $(DIST_DIR) && sha256sum $(BINARY)-* > SHA256SUMS.txt
-	@ls -lh $(DIST_DIR)
+test: sync-plugin
+	go test ./...
 
 clean:
-	rm -rf $(BINARY) $(DIST_DIR)
+	rm -rf $(BINARY) $(CONSOLE_BINARY) $(DIST_DIR) cmd/agy-byom/rsrc_*.syso
