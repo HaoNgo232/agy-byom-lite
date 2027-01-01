@@ -110,8 +110,9 @@ func releaseMutex(handle syscall.Handle) {
 func spawnDetached(exe string, args ...string) error {
 	cmd := exec.Command(exe, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		CreationFlags: createNoWindow | detachedProcess,
-		HideWindow:    true,
+		CreationFlags:    createNoWindow | detachedProcess,
+		HideWindow:       true,
+		NoInheritHandles: true,
 	}
 	cmd.Stdin = nil
 	cmd.Stdout = nil

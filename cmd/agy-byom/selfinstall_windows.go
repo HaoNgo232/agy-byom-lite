@@ -23,8 +23,9 @@ import (
 const (
 	th32csSnapProcess = 0x00000002
 	processTerminate  = 0x0001
-	processStaleAgy   = "agy-byom-lite.exe"
-	processStaleTray  = "agy-byom-tray.exe"
+	processStaleAgy    = "agy-byom-lite.exe"
+	processStaleTray   = "agy-byom-tray.exe"
+	processStaleLegacy = "agy-byom.exe"
 )
 
 func normalizeWindowsPath(p string) string {
@@ -295,9 +296,14 @@ func stopRunningGateway(base string) {
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	// Fallback: terminate ONLY exact agy-byom-lite.exe / agy-byom-tray.exe PIDs
-	// excluding our own PID. NEVER touches node.exe.
-	stopOtherProcessesByExactName(processStaleAgy, processStaleTray)
+	// Fallback: stop legacy agy-byom.exe / agy-byom-tray.exe always, and only
+	// stop agy-byom-lite.exe if /healthz is still alive (so active MCP children
+	// are not killed when shutdown succeeded). NEVER touches node.exe.
+	if isGatewayHealthy(base, 400*time.Millisecond) {
+		stopOtherProcessesByExactName(processStaleAgy, processStaleTray, processStaleLegacy)
+		return
+	}
+	stopOtherProcessesByExactName(processStaleTray, processStaleLegacy)
 }
 
 func stopOtherProcessesByExactName(names ...string) {
