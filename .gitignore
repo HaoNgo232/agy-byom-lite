@@ -1,3 +1,7 @@
+# Node tooling for the Studio UI build
+node_modules/
+tools/studio-ui/studio.build.css
+
 # Compiled binaries & cross-build artifacts
 /agy-byom
 /agy-byom.exe

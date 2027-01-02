@@ -1,0 +1,167 @@
+@import "tailwindcss" source(none);
+
+@source "../../plugin/sidecars/byom_studio/ui.html";
+
+@plugin "daisyui" {
+  themes: false;
+  logs: false;
+  include: properties, rootcolor, rootscrollgutter, rootscrolllock, scrollbar, svg, alert, badge, button, card, checkbox, divider, drawer, fieldset, input, join, label, loading, menu, navbar, progress, stat, status, table, toggle, tooltip, radius;
+}
+
+/* Light theme: ink on paper with a run-green accent. */
+@plugin "daisyui/theme" {
+  name: "byom";
+  default: true;
+  prefersdark: false;
+  color-scheme: light;
+  --color-base-100: oklch(99.4% 0.002 250);
+  --color-base-200: oklch(97% 0.004 250);
+  --color-base-300: oklch(92% 0.007 250);
+  --color-base-content: oklch(23% 0.02 260);
+
+  --color-primary: oklch(31% 0.025 260);
+  --color-primary-content: oklch(98.5% 0.002 250);
+  --color-secondary: oklch(48% 0.05 250);
+  --color-secondary-content: oklch(98.5% 0.002 250);
+  --color-accent: oklch(60% 0.14 158);
+  --color-accent-content: oklch(98% 0.02 158);
+  --color-neutral: oklch(32% 0.02 260);
+  --color-neutral-content: oklch(98.5% 0.002 250);
+  --color-info: oklch(56% 0.13 245);
+  --color-info-content: oklch(98% 0.01 245);
+  --color-success: oklch(53% 0.13 158);
+  --color-success-content: oklch(98% 0.02 158);
+  --color-warning: oklch(72% 0.15 78);
+  --color-warning-content: oklch(27% 0.05 78);
+  --color-error: oklch(54% 0.19 27);
+  --color-error-content: oklch(98% 0.01 27);
+
+  --radius-selector: 0.5rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+/* Dark theme: slate surfaces, soft white ink, brighter run-green accent. */
+@plugin "daisyui/theme" {
+  name: "byomdark";
+  default: false;
+  prefersdark: true;
+  color-scheme: dark;
+  --color-base-100: oklch(21% 0.012 260);
+  --color-base-200: oklch(17.5% 0.012 260);
+  --color-base-300: oklch(30% 0.015 260);
+  --color-base-content: oklch(94% 0.004 250);
+
+  --color-primary: oklch(92% 0.006 250);
+  --color-primary-content: oklch(20% 0.015 260);
+  --color-secondary: oklch(72% 0.04 250);
+  --color-secondary-content: oklch(20% 0.015 260);
+  --color-accent: oklch(74% 0.15 158);
+  --color-accent-content: oklch(20% 0.04 158);
+  --color-neutral: oklch(30% 0.015 260);
+  --color-neutral-content: oklch(93% 0.004 250);
+  --color-info: oklch(72% 0.12 245);
+  --color-info-content: oklch(20% 0.03 245);
+  --color-success: oklch(74% 0.15 158);
+  --color-success-content: oklch(20% 0.04 158);
+  --color-warning: oklch(82% 0.15 82);
+  --color-warning-content: oklch(25% 0.05 78);
+  --color-error: oklch(70% 0.17 25);
+  --color-error-content: oklch(20% 0.05 25);
+
+  --radius-selector: 0.5rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI Variable", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "Cascadia Mono", "Segoe UI Mono", Consolas, "Liberation Mono", monospace;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+  body {
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection {
+    background-color: var(--color-primary);
+    color: var(--color-primary-content);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .view {
+    display: none;
+  }
+  .view.active {
+    display: block;
+    animation: view-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .drawer-side {
+    scrollbar-width: thin;
+  }
+}
+
+@keyframes view-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (pointer: coarse) {
+  .btn {
+    min-height: 2.75rem;
+  }
+  .btn-sm {
+    min-height: 2.5rem;
+  }
+  .btn-xs {
+    min-height: 2rem;
+  }
+  .input {
+    min-height: 2.75rem;
+  }
+  .input-sm {
+    min-height: 2.5rem;
+  }
+  .checkbox {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

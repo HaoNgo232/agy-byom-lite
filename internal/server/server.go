@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agy-byom/internal/antigravity"
+	"agy-byom/internal/brand"
 	"agy-byom/internal/config"
 	"agy-byom/internal/router"
 	"agy-byom/internal/telemetry"
@@ -159,8 +160,11 @@ func (s *Server) registerRoutes() {
 	// Gemini wire proxy endpoints
 	s.mux.HandleFunc("/studio", s.protectAdminAPI(s.handleStudioUI))
 	s.mux.HandleFunc("/studio/", s.protectAdminAPI(s.handleStudioUI))
-	s.mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
+	s.mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		serveBrandAsset(w, r, "image/x-icon", brand.IconICO)
+	})
+	s.mux.HandleFunc("/brand-mark.svg", func(w http.ResponseWriter, r *http.Request) {
+		serveBrandAsset(w, r, "image/svg+xml", brand.MarkSVG)
 	})
 	s.mux.HandleFunc("/v1beta/", protectGeminiProxy(s.handleGeminiProxy))
 	s.mux.HandleFunc("/v1/", protectGeminiProxy(s.handleGeminiProxy))

@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,12 +15,12 @@ import (
 	"unsafe"
 
 	"agy-byom/internal/antigravity"
+	"agy-byom/internal/brand"
 	"agy-byom/internal/config"
 	"agy-byom/internal/version"
 )
 
-//go:embed tray.ico
-var trayIconBytes []byte
+var trayIconBytes = brand.IconICO
 
 var (
 	user32   = syscall.NewLazyDLL("user32.dll")

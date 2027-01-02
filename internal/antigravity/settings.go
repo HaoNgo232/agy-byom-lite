@@ -333,6 +333,99 @@ func customModelKey(modelName string) string {
 	return modelName
 }
 
+// legacyCustomModelLabels maps labels from the legacy customModels array to
+// the current labels of the models they pointed at. Older agy-byom versions
+// wrote a bare model id in modelName (without the provider prefix when it was
+// unique), so match by path suffix.
+func legacyCustomModelLabels(cmc map[string]any, desired []CustomModelEntry) map[string]string {
+	out := map[string]string{}
+	arr, ok := cmc["customModels"].([]any)
+	if !ok {
+		return out
+	}
+	for _, item := range arr {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		oldLabel, _ := m["label"].(string)
+		oldName, _ := m["modelName"].(string)
+		if oldLabel == "" || oldName == "" {
+			continue
+		}
+		oldKey := customModelKey(oldName)
+		for _, d := range desired {
+			newKey := customModelKey(d.ModelName)
+			if newKey == oldKey || strings.HasSuffix(newKey, "/"+oldKey) {
+				out[oldLabel] = d.Label
+				break
+			}
+		}
+	}
+	return out
+}
+
+// migrateSelectedModelLabel rewrites Antigravity's persisted `model` alias
+// after a BYOM model was renamed. Without this, the CLI keeps an alias such as
+// "DeepSeek V4.1 Flash 1017 (High)" that no longer exists and silently resolves
+// it to a different model (often the first enabled/fallback model).
+func migrateSelectedModelLabel(doc map[string]any, desired []CustomModelEntry, legacyLabels map[string]string) {
+	raw, ok := doc["model"].(string)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return
+	}
+	base, suffix := splitSelectedModelEffort(strings.TrimSpace(raw))
+	if base == "" {
+		return
+	}
+	newLabel := legacyLabels[base]
+	if newLabel == "" {
+		for _, d := range desired {
+			if base == d.Label {
+				newLabel = d.Label
+				break
+			}
+			// Old synced labels sometimes carried a trailing model version,
+			// e.g. "DeepSeek V4.1 Flash 1017" vs "DeepSeek V4.1 Flash".
+			if rest, ok := strings.CutPrefix(base, d.Label+" "); ok && isDigitsOnly(rest) {
+				newLabel = d.Label
+				break
+			}
+		}
+	}
+	if newLabel == "" {
+		return
+	}
+	if updated := newLabel + suffix; updated != raw {
+		doc["model"] = updated
+	}
+}
+
+func splitSelectedModelEffort(raw string) (base, suffix string) {
+	s := strings.TrimSpace(raw)
+	if strings.HasSuffix(s, ")") {
+		if i := strings.LastIndex(s, " ("); i > 0 {
+			switch strings.ToLower(strings.TrimSpace(s[i+2 : len(s)-1])) {
+			case "none", "minimal", "low", "medium", "high", "xhigh", "extra", "max":
+				return s[:i], s[i:]
+			}
+		}
+	}
+	return s, ""
+}
+
+func isDigitsOnly(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // pruneCustomModels copies cmc without agy-byom-owned entries. Non-owned
 // entries from the legacy `customModels` array (written by older agy-byom
 // versions, rejected by the CLI) are migrated into the keyed map.
@@ -421,6 +514,7 @@ func applyCustomModelsWithChange(cfg config.Config, path string) (bool, error) {
 		if cmc == nil {
 			cmc = map[string]any{}
 		}
+		legacyLabels := legacyCustomModelLabels(cmc, desired)
 		merged := pruneCustomModels(cmc, basePrefix)
 		for _, entry := range desired {
 			merged[customModelKey(entry.ModelName)] = map[string]any{
@@ -429,6 +523,7 @@ func applyCustomModelsWithChange(cfg config.Config, path string) (bool, error) {
 			}
 		}
 		doc["customModelsConfig"] = merged
+		migrateSelectedModelLabel(doc, desired, legacyLabels)
 
 		b, err := marshalIndentedJSON(doc)
 		if err != nil {

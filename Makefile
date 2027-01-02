@@ -5,7 +5,7 @@ VERSION        ?=
 
 VERSION_FLAG := $(if $(VERSION), -X agy-byom/internal/version.Version=$(VERSION),)
 
-.PHONY: all sync-plugin build build-console test clean
+.PHONY: all sync-plugin ui build build-console test clean
 
 all: test build
 
@@ -14,6 +14,10 @@ sync-plugin:
 	rm -rf internal/plugin/dist
 	mkdir -p internal/plugin/dist
 	cp -r plugin/. internal/plugin/dist/
+
+# Rebuild the Tailwind CSS + daisyUI stylesheet inlined into BYOM Studio.
+ui:
+	cd tools/studio-ui && npm run build
 
 build: sync-plugin
 	go build -trimpath -ldflags="-s -w -H windowsgui$(VERSION_FLAG)" -o $(BINARY) ./cmd/agy-byom

@@ -1,7 +1,7 @@
 {
   "RT_GROUP_ICON": {
     "APP": {
-      "0000": "../tray.ico"
+      "0000": "../../../internal/brand/icon.ico"
     }
   },
   "RT_MANIFEST": {

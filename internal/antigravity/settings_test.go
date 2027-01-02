@@ -261,6 +261,96 @@ func TestApplyAndRemoveSyncSettingsChanged(t *testing.T) {
 	}
 }
 
+func TestApplySyncMigratesStaleSelectedModelLabel(t *testing.T) {
+	_, cfg := isolateSyncEnv(t)
+	t.Setenv("ZDOTDIR", "")
+	cfg.Providers = []config.ProviderConfig{{
+		ID:      "openai-1",
+		Name:    "OpenAI Provider",
+		Enabled: true,
+		API:     "openai-compatible",
+		BaseURL: "https://api.example.com/v1",
+		APIKey:  config.NewSecret("sk-test"),
+		Models: []config.ModelConfig{{
+			ID:      "opencode-go/deepseek-v4.1-flash",
+			Alias:   "opencode-go/deepseek-v4.1-flash",
+			Name:    "DeepSeek V4.1 Flash",
+			Enabled: true,
+		}},
+	}}
+	path := cfg.Antigravity.SettingsPath
+
+	// Migrate both the legacy customModels array and a stale selected model
+	// alias whose label still carries the old "1017" suffix.
+	legacy := `{
+  "model": "DeepSeek V4.1 Flash 1017 (High)",
+  "customModelsConfig": {
+    "customModels": [
+      {"label": "DeepSeek V4.1 Flash 1017", "modelName": "gemini-api://http://127.0.0.1:24180/models/deepseek-v4.1-flash"}
+    ]
+  }
+}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatalf("write legacy settings: %v", err)
+	}
+	changed, err := applyCLISettingsWithChange(cfg)
+	if err != nil || !changed {
+		t.Fatalf("migrating apply: changed=%v err=%v", changed, err)
+	}
+	raw, _ := os.ReadFile(path)
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal migrated settings: %v", err)
+	}
+	if doc["model"] != "DeepSeek V4.1 Flash (High)" {
+		t.Fatalf("stale selected model not migrated: %v", doc["model"])
+	}
+	cmc := doc["customModelsConfig"].(map[string]any)
+	if _, legacyPresent := cmc["customModels"]; legacyPresent {
+		t.Fatalf("legacy customModels array still present")
+	}
+	entry, ok := cmc["opencode-go/deepseek-v4.1-flash"].(map[string]any)
+	if !ok || entry["label"] != "DeepSeek V4.1 Flash" {
+		t.Fatalf("expected keyed DeepSeek model, got %#v", cmc)
+	}
+	if changed, err := applyCLISettingsWithChange(cfg); err != nil || changed {
+		t.Fatalf("idempotent apply after migration: changed=%v err=%v", changed, err)
+	}
+
+	// Already-migrated files no longer have the legacy array, so the version
+	// suffix fallback must still rewrite the stale alias.
+	if err := os.WriteFile(path, []byte(`{"model":"DeepSeek V4.1 Flash 1017 (High)","customModelsConfig":{}}`), 0o600); err != nil {
+		t.Fatalf("write stale settings: %v", err)
+	}
+	if err := applyCLISettings(cfg); err != nil {
+		t.Fatalf("apply stale settings: %v", err)
+	}
+	raw, _ = os.ReadFile(path)
+	doc = nil
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal stale settings: %v", err)
+	}
+	if doc["model"] != "DeepSeek V4.1 Flash (High)" {
+		t.Fatalf("version-suffixed stale model not migrated: %v", doc["model"])
+	}
+
+	// An unrelated native model selection must be left alone.
+	if err := os.WriteFile(path, []byte(`{"model":"Gemini 4 Neon (High)","customModelsConfig":{}}`), 0o600); err != nil {
+		t.Fatalf("write native settings: %v", err)
+	}
+	if err := applyCLISettings(cfg); err != nil {
+		t.Fatalf("apply native settings: %v", err)
+	}
+	raw, _ = os.ReadFile(path)
+	doc = nil
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal native settings: %v", err)
+	}
+	if doc["model"] != "Gemini 4 Neon (High)" {
+		t.Fatalf("native model selection was rewritten: %v", doc["model"])
+	}
+}
+
 func TestApplySyncCleansUpWhenNoEnabledModels(t *testing.T) {
 	_, cfg := isolateSyncEnv(t)
 	t.Setenv("ZDOTDIR", "")

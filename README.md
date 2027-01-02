@@ -61,7 +61,7 @@ This unlocks [BYOM Studio and Model Limits](#byom-studio-and-model-limits).
 
 Editing JSON by hand for model limits and API keys is error-prone. An Antigravity session opened before the gateway started also lacks the injected environment.
 
-**BYOM Studio** is the single-provider configuration interface served at [`/studio`](#http-studio) and inside the Antigravity sidecar. It stores one OpenAI-compatible provider in `config.json`, extracts per-model `contextWindow` and `maxTokens` limits on fetch, and toggles Orchestrator mode. Changes auto-save and sync.
+**BYOM Studio** is the single-provider configuration interface served at [`/studio`](#http-studio) and inside the Antigravity sidecar. It stores one OpenAI-compatible provider in `config.json`, extracts per-model `contextWindow` and `maxTokens` limits on fetch, and toggles Orchestrator mode. Changes auto-save and sync. An **Overview** tab shows gateway health, live usage (requests, tokens, cache hit, latency), context-window fill, circuit breaker state, and recent requests. The interface follows the system light or dark theme and can be switched from the top bar.
 
 If Antigravity started before the gateway wrote `HKCU\Environment`, BYOM Studio displays a **Restart Antigravity** banner backed by [`GET /api/v1/antigravity/status`](#http-antigravity-status) and [`POST /api/v1/antigravity/restart`](#http-antigravity-restart).
 
@@ -230,6 +230,16 @@ go build -trimpath -ldflags="-s -w -H windowsgui -X agy-byom/internal/version.Ve
 ```
 
 If GNU `make` is installed, `make build`, `make build-console`, `make test`, and `make clean` run the same steps.
+
+The Studio page (`plugin/sidecars/byom_studio/ui.html`) is styled with Tailwind CSS and daisyUI. Its compiled CSS is inlined into that file and committed, so the Go build does not need Node. After editing the markup or `tools/studio-ui/studio.css`, rebuild the stylesheet:
+
+```powershell
+cd tools\studio-ui
+npm install
+npm run build
+```
+
+Then re-sync `internal/plugin/dist` as in step 1 (or run `make ui` if GNU `make` is installed).
 
 ## License
 

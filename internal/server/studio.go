@@ -32,6 +32,17 @@ const studioPrelude = `<script>
 })();
 </script>`
 
+func serveBrandAsset(w http.ResponseWriter, r *http.Request, contentType string, body []byte) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(body)
+}
+
 // handleStudioUI serves BYOM Studio at /studio for users who want it in a
 // browser instead of the Antigravity sidecar panel.
 func (s *Server) handleStudioUI(w http.ResponseWriter, r *http.Request) {

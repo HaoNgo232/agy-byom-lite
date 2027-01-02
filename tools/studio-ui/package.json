@@ -1,0 +1,15 @@
+{
+  "name": "byom-studio-ui",
+  "private": true,
+  "type": "module",
+  "description": "Builds the Tailwind CSS + daisyUI stylesheet inlined into plugin/sidecars/byom_studio/ui.html",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "daisyui": "^5.8.3",
+    "tailwindcss": "^4.3.5"
+  }
+}
