@@ -53,8 +53,10 @@ func validateCatalogIconURI(t *testing.T, key, uri string) string {
 	if doc.XMLName.Local != "svg" {
 		t.Fatalf("%s decoded SVG root = %q, want svg", key, doc.XMLName.Local)
 	}
-	if !strings.Contains(string(raw), "<path") {
-		t.Fatalf("%s decoded SVG has no path: %s", key, raw)
+	if !strings.Contains(string(raw), "<path") && !strings.Contains(string(raw), "<rect") &&
+		!strings.Contains(string(raw), "<circle") && !strings.Contains(string(raw), "<polygon") &&
+		!strings.Contains(string(raw), "<ellipse") {
+		t.Fatalf("%s decoded SVG has no vector shape: %s", key, raw)
 	}
 	if !strings.Contains(string(raw), `width="24"`) || !strings.Contains(string(raw), `height="24"`) {
 		t.Fatalf("%s decoded SVG has no intrinsic 24x24 size: %s", key, raw)
@@ -76,9 +78,22 @@ func TestDetectModelBrand(t *testing.T) {
 		{"openai", config.ModelConfig{ID: "gpt-4o", Name: "GPT-4o"}, "openai"},
 		{"o-series", config.ModelConfig{ID: "o3-mini", Name: "o3 mini"}, "openai"},
 		{"xai", config.ModelConfig{ID: "x-ai/grok-4", Name: "Grok 4"}, "xai"},
-		{"generic", config.ModelConfig{ID: "group/free-max", Name: "Free max"}, "generic"},
-		{"generic-hy", config.ModelConfig{ID: "opencode-go/hy4-flash", Name: "Hy4.1 flash"}, "generic"},
-		{"generic-muse", config.ModelConfig{ID: "opencode-go/muse-ember-1.1", Name: "Muse Ember 1.1"}, "generic"},
+		{"free-max-group", config.ModelConfig{ID: "group/free-max", Name: "Free max"}, "opencode"},
+		{"hy4", config.ModelConfig{ID: "opencode-go/hy4-flash", Name: "Hy4.1 flash"}, "hunyuan"},
+		{"hy3", config.ModelConfig{ID: "hy3", Name: "Hy3"}, "hunyuan"},
+		{"hunyuan", config.ModelConfig{ID: "tencent/hunyuan-t1", Name: "Hunyuan T1"}, "hunyuan"},
+		{"muse", config.ModelConfig{ID: "opencode-go/muse-ember-1.1", Name: "Muse Ember 1.1"}, "meta"},
+		{"glm", config.ModelConfig{ID: "opencode-go/glm-5.4", Name: "GLM-5.4"}, "zhipu"},
+		{"step", config.ModelConfig{ID: "opencode-go/step-5", Name: "Step 5"}, "stepfun"},
+		{"longcat", config.ModelConfig{ID: "opencode-go/longcat-2.5", Name: "LongCat-2.5"}, "longcat"},
+		{"mimo", config.ModelConfig{ID: "opencode-go/mimo-v2.5", Name: "MiMo V2.5"}, "xiaomi"},
+		{"subq", config.ModelConfig{ID: "opencode-go/subq-savant-1.5", Name: "SubQ Savant 1.5"}, "subq"},
+		{"stealth-opencode", config.ModelConfig{ID: "opencode-go/big-pickle", Name: "Big Pickle"}, "opencode"},
+		{"stealth-opencode-free", config.ModelConfig{ID: "opencode-go/crux-alpha-free", Name: "Crux Alpha Free"}, "opencode"},
+		{"cohere", config.ModelConfig{ID: "cohere/command-r-plus", Name: "Command R Plus"}, "cohere"},
+		{"phi", config.ModelConfig{ID: "microsoft/phi-4", Name: "Phi 4"}, "microsoft"},
+		{"nova", config.ModelConfig{ID: "amazon/nova-pro", Name: "Nova Pro"}, "amazon"},
+		{"granite", config.ModelConfig{ID: "ibm/granite-3", Name: "Granite 3"}, "ibm"},
 		{"provider-prefixed-meta", config.ModelConfig{ID: "nvidia/meta-llama-3.1-70b", Name: "Meta Llama 3.1"}, "meta"},
 		{"provider-named-in-name", config.ModelConfig{ID: "nvidia/meta-llama-3", Name: "NVIDIA Meta Llama 3"}, "meta"},
 		{"nemotron-over-llama", config.ModelConfig{ID: "nvidia/llama-3.1-nemotron-70b", Name: "NVIDIA Llama 3.1 Nemotron"}, "nvidia"},
@@ -175,9 +190,9 @@ func TestOrchestratorGetsGenericIcon(t *testing.T) {
 
 func TestCatalogIconDetailsFallback(t *testing.T) {
 	entry := buildCatalogModelEntry("slot-1", config.ModelConfig{
-		ID:   "group/free-max",
-		Name: "Free max",
-	}, config.Config{}, "Free max", "medium", 2)
+		ID:   "custom/unknown-model",
+		Name: "Unknown Model",
+	}, config.Config{}, "Unknown Model", "medium", 2)
 
 	icon, ok := entry["iconDetails"].(map[string]any)
 	if !ok {
@@ -189,12 +204,47 @@ func TestCatalogIconDetailsFallback(t *testing.T) {
 
 func TestAllModelBrandIconsAreValid(t *testing.T) {
 	for brand, icon := range modelBrandIcons {
-		if icon.viewBox == "" || icon.path == "" || icon.light == "" || icon.dark == "" {
+		if icon.viewBox == "" || (strings.TrimSpace(icon.raw) == "" && (icon.path == "" || icon.light == "" || icon.dark == "")) {
 			t.Errorf("%s: incomplete icon definition: %+v", brand, icon)
 			continue
 		}
-		validateCatalogIconURI(t, brand+".uri", modelIconDataURI(icon, icon.light))
-		validateCatalogIconURI(t, brand+".darkUri", modelIconDataURI(icon, icon.dark))
+		validateCatalogIconURI(t, brand+".uri", modelIconDataURI(icon, false))
+		if dark := modelIconDataURI(icon, true); dark != modelIconDataURI(icon, false) {
+			validateCatalogIconURI(t, brand+".darkUri", dark)
+		}
+	}
+}
+
+func TestOpenCodeGoCatalogModelsUseVendorMarks(t *testing.T) {
+	cases := []struct {
+		id   string
+		name string
+		want string
+	}{
+		{"group/free-max", "Free max", "opencode"},
+		{"opencode-go/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "deepseek"},
+		{"opencode-go/beam-contributor", "Beam Contributor", "opencode"},
+		{"opencode-go/big-pickle", "Big Pickle", "opencode"},
+		{"opencode-go/crux-alpha-free", "Crux Alpha Free", "opencode"},
+		{"opencode-go/flint-v1.1-free", "Flint 1.1 Free", "opencode"},
+		{"opencode-go/iceman-contributor-free", "Iceman Contributor Free", "opencode"},
+		{"opencode-go/iceman-free", "Iceman Free", "opencode"},
+		{"opencode-go/nemotron-3.5-super-vl-free", "Nemotron 3.5 Super VL Free", "nvidia"},
+		{"opencode-go/nemotron-3.5-lightning-free", "Nemotron 3.5 Lightning Free", "nvidia"},
+		{"opencode-go/hy4-flash-free", "Hy4.1 Flash Free", "hunyuan"},
+		{"opencode-go/hy4-flash", "Hy4.1 Flash", "hunyuan"},
+		{"opencode-go/muse-ember-1.1", "Muse Ember 1.1", "meta"},
+		{"opencode-go/subq-savant-1.5", "SubQ Savant 1.5", "subq"},
+		{"opencode-go/subq-savant-1.4", "SubQ Savant 1.4", "subq"},
+	}
+	for _, tc := range cases {
+		entry := buildCatalogModelEntry("slot-1", config.ModelConfig{ID: tc.id, Name: tc.name}, config.Config{}, tc.name, "medium", 2)
+		icon := entry["iconDetails"].(map[string]any)
+		got := icon["uri"].(string)
+		want := brandIconDataURIs[tc.want][0]
+		if got != want {
+			t.Errorf("%s: icon URI does not match %s brand mark", tc.id, tc.want)
+		}
 	}
 }
 

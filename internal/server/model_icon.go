@@ -15,10 +15,10 @@ import (
 var brandIconDataURIs = func() map[string][2]string {
 	out := make(map[string][2]string, len(modelBrandIcons))
 	for brand, icon := range modelBrandIcons {
-		light := modelIconDataURI(icon, icon.light)
+		light := modelIconDataURI(icon, false)
 		dark := ""
-		if icon.dark != icon.light {
-			dark = modelIconDataURI(icon, icon.dark)
+		if darkURI := modelIconDataURI(icon, true); darkURI != light {
+			dark = darkURI
 		}
 		out[brand] = [2]string{light, dark}
 	}
@@ -49,22 +49,28 @@ func iconDetailsFromURIs(uris [2]string) map[string]any {
 	return details
 }
 
-func modelIconDataURI(icon modelBrandIcon, fill string) string {
+func modelIconDataURI(icon modelBrandIcon, dark bool) string {
+	body := icon.raw
+	if body == "" {
+		fill := icon.light
+		if dark {
+			fill = icon.dark
+		}
+		body = fmt.Sprintf(`<path fill="%s" d="%s"/>`, fill, icon.path)
+	}
 	svg := fmt.Sprintf(
-		`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="%s"><path fill="%s" d="%s"/></svg>`,
-		icon.viewBox, fill, icon.path,
+		`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="%s">%s</svg>`,
+		icon.viewBox, body,
 	)
 	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(svg))
 }
 
 func detectModelBrand(m config.ModelConfig) string {
 	lower := strings.ToLower(modelBrandText(m))
-	tokens := map[string]bool{}
-	for _, field := range strings.FieldsFunc(lower, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	}) {
-		tokens[field] = true
-	}
+	tokens := brandTokens(lower)
+	fullLower := strings.ToLower(strings.Join([]string{m.ID, m.Alias, m.Name}, " "))
+	fullTokens := brandTokens(fullLower)
+
 	hasPrefix := func(prefixes ...string) bool {
 		for token := range tokens {
 			for _, prefix := range prefixes {
@@ -79,6 +85,27 @@ func detectModelBrand(m config.ModelConfig) string {
 		for _, k := range keys {
 			if tokens[k] {
 				return true
+			}
+		}
+		return false
+	}
+	hasDigitPrefix := func(prefix string) bool {
+		for token := range tokens {
+			if len(token) > len(prefix) && strings.HasPrefix(token, prefix) {
+				next := token[len(prefix)]
+				if next >= '0' && next <= '9' {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	hasFullTokenPrefix := func(prefixes ...string) bool {
+		for token := range fullTokens {
+			for _, prefix := range prefixes {
+				if strings.HasPrefix(token, prefix) {
+					return true
+				}
 			}
 		}
 		return false
@@ -99,6 +126,10 @@ func detectModelBrand(m config.ModelConfig) string {
 			}
 		}
 		return false
+	}
+	isOpenCodeGroup := func() bool {
+		return (hasToken("free") && hasToken("max")) ||
+			strings.Contains(lower, "free max") || strings.Contains(lower, "free-max")
 	}
 
 	// Model-family tokens come before provider tokens so a route such as
@@ -129,10 +160,32 @@ func detectModelBrand(m config.ModelConfig) string {
 		return "bytedance"
 	case hasPrefix("sonar"):
 		return "perplexity"
-	case hasPrefix("llama"):
+	case hasPrefix("muse", "llama"):
 		return "meta"
+	case hasPrefix("hunyuan", "tencent") || hasDigitPrefix("hy"):
+		return "hunyuan"
+	case hasPrefix("glm", "zhipu", "chatglm", "zai") || strings.Contains(lower, "z.ai"):
+		return "zhipu"
+	case hasPrefix("stepfun") || hasToken("step") || hasDigitPrefix("step"):
+		return "stepfun"
+	case hasPrefix("longcat"):
+		return "longcat"
+	case hasPrefix("mimo", "xiaomi"):
+		return "xiaomi"
+	case hasPrefix("subq", "subquadratic"):
+		return "subq"
+	case hasPrefix("cohere", "command"):
+		return "cohere"
+	case hasToken("phi") || hasDigitPrefix("phi") || hasPrefix("microsoft"):
+		return "microsoft"
+	case hasPrefix("granite", "ibm"):
+		return "ibm"
+	case hasToken("nova") || hasPrefix("amazon"):
+		return "amazon"
 	case hasOpenAIToken():
 		return "openai"
+	case isOpenCodeGroup():
+		return "opencode"
 	// Provider-only names fall through last when no model family matched.
 	case hasPrefix("nvidia"):
 		return "nvidia"
@@ -144,9 +197,21 @@ func detectModelBrand(m config.ModelConfig) string {
 		return "bytedance"
 	case hasPrefix("perplexity"):
 		return "perplexity"
+	case hasPrefix("opencode") || hasFullTokenPrefix("opencode"):
+		return "opencode"
 	default:
 		return "generic"
 	}
+}
+
+func brandTokens(lower string) map[string]bool {
+	tokens := map[string]bool{}
+	for _, field := range strings.FieldsFunc(lower, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		tokens[field] = true
+	}
+	return tokens
 }
 
 // modelBrandText strips provider prefixes (e.g. nvidia/meta-llama-3) so the
