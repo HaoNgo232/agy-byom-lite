@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -661,8 +662,35 @@ func cmdLaunchAgy(args []string) error {
 	if certPaths, err := antigravity.EnsureLocalCerts(antigravity.DefaultCertsDir(filepath.Dir(store.Path()))); err == nil {
 		bundlePath = certPaths.BundlePath
 	}
-	cmd.Env = append(os.Environ(), agyChildEnv(base, bundlePath)...)
+	cmd.Env = mergeChildEnv(os.Environ(), agyChildEnv(base, bundlePath))
 	return cmd.Run()
+}
+
+// mergeChildEnv removes inherited variables that the gateway overrides. This
+// also drops a stale inherited GEMINI_API_KEY so older host env values never
+// reach the child agy process.
+func mergeChildEnv(parent, overrides []string) []string {
+	overridden := make(map[string]bool, len(overrides))
+	for _, entry := range overrides {
+		if key, _, ok := strings.Cut(entry, "="); ok {
+			overridden[envKey(key)] = true
+		}
+	}
+	out := make([]string, 0, len(parent)+len(overrides))
+	for _, entry := range parent {
+		if key, _, ok := strings.Cut(entry, "="); ok && (overridden[envKey(key)] || strings.EqualFold(key, "GEMINI_API_KEY")) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, overrides...)
+}
+
+func envKey(key string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToUpper(key)
+	}
+	return key
 }
 
 // agyChildEnv builds the gateway environment for a child `agy` process without

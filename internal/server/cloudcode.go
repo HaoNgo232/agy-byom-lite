@@ -588,6 +588,10 @@ func InjectBYOMModelsIntoCatalog(doc map[string]any, cfg config.Config) {
 				}
 				entry := buildCatalogModelEntry(slot, *orch, cfg, "Orchestrator", defSuffix, defaultThinkingLevelNum(*orch))
 				entry["recommended"] = false
+				// Antigravity's picker currently suppresses a placeholder icon for
+				// the Orchestrator slot; keep the explicit neutral icon anyway so
+				// the catalog entry stays self-describing for other clients.
+				entry["iconDetails"] = genericIconDetails()
 				modelsMap[placeholderKey] = entry
 				addedKeys = append(addedKeys, placeholderKey)
 			}
@@ -848,6 +852,7 @@ func buildCatalogModelEntry(slot string, m config.ModelConfig, cfg config.Config
 		"apiProvider":                "API_PROVIDER_GOOGLE_GEMINI",
 		"modelProvider":              "MODEL_PROVIDER_GOOGLE",
 		"toolFormatterType":          "TOOL_FORMATTER_TYPE_NONE",
+		"iconDetails":                catalogIconDetails(m),
 		"quotaInfo": map[string]any{
 			"remainingFraction": 1.0,
 		},

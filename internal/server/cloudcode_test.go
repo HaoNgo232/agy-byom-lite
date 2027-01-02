@@ -116,6 +116,14 @@ func TestCloudCodeFetchAvailableModelsInjection(t *testing.T) {
 	if !ok || mm["modelUrl"] != "gemini-api://MiniMax-M3.1-Flash@high" {
 		t.Fatalf("expected MiniMax-M3.1-Flash@high injected cleanly, got: %+v", models)
 	}
+	icon, ok := mm["iconDetails"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected iconDetails on injected model, got: %+v", mm)
+	}
+	validateCatalogIconURI(t, "response.uri", icon["uri"].(string))
+	if _, ok := icon["darkUri"]; ok {
+		t.Fatalf("MiniMax light and dark fills match; darkUri should be omitted")
+	}
 	qw, ok := models["byom/qwen4-max-high"].(map[string]any)
 	if !ok || qw["modelUrl"] != "gemini-api://qwen4-max@high" {
 		t.Fatalf("expected qwen4-max@high injected cleanly, got: %+v", models)

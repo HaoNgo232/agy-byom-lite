@@ -21,6 +21,14 @@ import (
 func TestUpstreamIssue_62_LaunchAgySetsCloudCodeAndGoogleAPIKey(t *testing.T) {
 	cfgDir := t.TempDir()
 	t.Setenv("AGY_BYOM_CONFIG_DIR", cfgDir)
+	// Keep the test hermetic on developer machines where the installed gateway
+	// wrote GEMINI_API_KEY/GOOGLE_API_KEY into the user environment.
+	t.Setenv("GEMINI_API_KEY", "stale-host-key")
+	t.Setenv("GOOGLE_API_KEY", "")
+	t.Setenv("CLOUD_CODE_URL", "")
+	t.Setenv("GOOGLE_GEMINI_BASE_URL", "")
+	t.Setenv("GEMINI_API_BASE_URL", "")
+	t.Setenv("AICODE_ENDPOINT_URL", "")
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -78,6 +86,9 @@ func TestUpstreamIssue_62_LaunchAgySetsCloudCodeAndGoogleAPIKey(t *testing.T) {
 	}
 	if got["GEMINI_API_KEY"] == "agy-byom-local" {
 		errs = append(errs, "GEMINI_API_KEY forced to agy-byom-local")
+	}
+	if got["GEMINI_API_KEY"] == "stale-host-key" {
+		errs = append(errs, "inherited GEMINI_API_KEY leaked into child env")
 	}
 	if len(errs) > 0 {
 		t.Fatalf("upstream #62 confirmed: cmdLaunchAgy env gaps: %s (got=%v)", strings.Join(errs, "; "), got)

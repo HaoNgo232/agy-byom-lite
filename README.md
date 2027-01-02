@@ -9,7 +9,7 @@ Choose one installation mode. Both modes end with the gateway running, the syste
 ### Quick Start: Double-Click Installer
 
 1. Download `agy-byom-lite.exe` from [GitHub Releases](https://github.com/HaoNgo232/agy-byom-lite/releases/latest).
-2. Double-click `agy-byom-lite.exe`.
+2. Double-click `agy-byom-lite.exe`. If Windows shows **Windows protected your PC**, click **More info → Run anyway**. Releases are not code-signed yet; compare the download with `SHA256SUMS.txt` from the release if you want to verify it.
 3. In BYOM Studio, enter your **Base URL** and **API Key**, click **Fetch Models**, select your models, and click **Save & Sync**.
 
 See [Local Gateway](#local-gateway) and [Transparent Environment Injection](#transparent-environment-injection) for how routing works.
@@ -25,7 +25,7 @@ irm https://raw.githubusercontent.com/HaoNgo232/agy-byom-lite/main/install.ps1 |
 To install a specific release tag:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/HaoNgo232/agy-byom-lite/main/install.ps1))) -Version v1.5.0
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/HaoNgo232/agy-byom-lite/main/install.ps1))) -Version v1.5.1
 ```
 
 2. Complete step 3 from [Double-Click Installer](#quick-start-double-click-installer).
@@ -218,15 +218,15 @@ Copy-Item -Recurse -Force plugin internal\plugin\dist
 2. Optionally embed the Windows icon, manifest, and version resource:
 
 ```powershell
-go install github.com/tc-hib/go-winres@latest
-go-winres make --in cmd/agy-byom/winres/winres.json --out cmd/agy-byom/rsrc --arch amd64 --product-version 1.5.0 --file-version 1.5.0
+go install github.com/tc-hib/go-winres@v0.3.3
+go-winres make --in cmd/agy-byom/winres/winres.json --out cmd/agy-byom/rsrc --arch amd64 --product-version 1.5.1 --file-version 1.5.1
 ```
 
 3. Run all tests and build the GUI executable (omit `-H windowsgui` for a console build):
 
 ```powershell
 go test ./...
-go build -trimpath -ldflags="-s -w -H windowsgui -X agy-byom/internal/version.Version=1.5.0" -o agy-byom-lite.exe ./cmd/agy-byom
+go build -trimpath -ldflags="-s -w -H windowsgui -X agy-byom/internal/version.Version=1.5.1" -o agy-byom-lite.exe ./cmd/agy-byom
 ```
 
 If GNU `make` is installed, `make build`, `make build-console`, `make test`, and `make clean` run the same steps.

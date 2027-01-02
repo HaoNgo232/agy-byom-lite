@@ -44,7 +44,7 @@
     font: 13px/1.45 var(--by-font);
   }
   .wrap {
-    max-width: 860px;
+    max-width: 1040px;
     margin: 0 auto;
     display: flex;
     flex-direction: column;
@@ -73,7 +73,7 @@
     gap: 5px;
     padding: 2px 8px;
     border-radius: 999px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 500;
     background: var(--by-muted);
     color: var(--by-fg-muted);
@@ -227,7 +227,7 @@
   }
   button.sm {
     padding: 4px 9px;
-    font-size: 11px;
+    font-size: 12px;
   }
   .notice {
     padding: 8px 10px;
@@ -291,13 +291,13 @@
   }
   .model-head {
     display: grid;
-    grid-template-columns: 20px minmax(0, 1fr) 64px 106px 96px;
+    grid-template-columns: 24px minmax(0, 1fr) 128px 118px;
     align-items: center;
     gap: 10px;
     padding: 8px 12px;
     background: var(--by-muted);
     border-bottom: 1px solid var(--by-border);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--by-fg-muted);
   }
@@ -309,17 +309,26 @@
   }
   .model-item {
     display: grid;
-    grid-template-columns: 20px minmax(0, 1fr) 64px 106px 96px;
+    grid-template-columns: 24px minmax(0, 1fr) 128px 118px;
     align-items: center;
     gap: 10px;
     padding: 7px 12px;
     border-bottom: 1px solid var(--by-border);
     cursor: default;
     user-select: none;
+    overflow: hidden;
     transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .model-item.selected {
     background: color-mix(in srgb, var(--by-primary) 7%, transparent);
+  }
+  .cb-hit {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    cursor: pointer;
   }
   .model-item input[type="checkbox"] {
     width: 15px;
@@ -330,10 +339,18 @@
   }
   .model-main {
     min-width: 0;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     gap: 1px;
   }
+  .ctx-field {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-width: 0;
+  }
+  .ctx-label { display: none; }
   .model-item .ctx-input {
     width: 100%;
     padding: 4px 8px;
@@ -344,33 +361,93 @@
   .model-item:last-child { border-bottom: none; }
   .model-item:hover { background: var(--by-muted); }
   .model-id {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
     font: 12px var(--by-mono);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .model-meta {
-    font-size: 11px;
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+    font-size: 12px;
     color: var(--by-fg-muted);
     font-variant-numeric: tabular-nums;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .model-ctx-tag {
-    text-align: right;
-    font-size: 11px;
-    color: var(--by-fg-muted);
-    font-variant-numeric: tabular-nums;
-  }
-  @media (max-width: 620px) {
+  @media (max-width: 620px), (pointer: coarse) {
     .model-head { display: none; }
     .model-item {
-      grid-template-columns: 20px minmax(0, 1fr);
-      gap: 6px 8px;
+      grid-template-columns: 44px minmax(0, 1fr);
+      gap: 8px;
     }
-    .model-ctx-tag { display: none; }
-    .model-item .ctx-input { grid-column: 2; }
+    .cb-hit {
+      width: 44px;
+      height: 44px;
+    }
+    .model-item input[type="checkbox"] {
+      width: 20px;
+      height: 20px;
+    }
+    .model-meta,
+    .hint {
+      font-size: 12px;
+    }
+    .model-id,
+    .model-meta {
+      overflow: visible;
+      text-overflow: clip;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .ctx-field {
+      grid-column: 2;
+      display: grid;
+      grid-template-columns: 96px minmax(0, 1fr);
+      gap: 8px;
+      justify-content: stretch;
+    }
+    .ctx-label {
+      display: block;
+      font-size: 12px;
+      color: var(--by-fg-muted);
+    }
+    .setting-label {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+    }
+    input[type="text"],
+    input[type="password"],
+    input[type="search"],
+    input[type="number"],
+    button {
+      min-height: 44px;
+    }
+    .switch {
+      width: 44px;
+      height: 26px;
+    }
+    .switch::after {
+      width: 18px;
+      height: 18px;
+      top: 3px;
+      left: 3px;
+    }
+    .switch:checked::after {
+      transform: translateX(18px);
+    }
+  }
+  @media (max-width: 340px) {
+    .ctx-field {
+      grid-template-columns: 1fr;
+      gap: 2px;
+    }
   }
   .empty {
     padding: 20px;
@@ -379,13 +456,13 @@
     font-size: 12px;
   }
   .hint {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--by-fg-muted);
     line-height: 1.4;
   }
   code {
     font-family: var(--by-mono);
-    font-size: 11px;
+    font-size: 12px;
   }
 </style>
 </head>
@@ -428,6 +505,7 @@
         <input id="apiKey" type="password" placeholder="sk-..." autocomplete="off" />
         <button id="btnToggleKey" type="button">Show</button>
       </div>
+      <span id="apiKeyHint" class="hint"></span>
     </div>
 
     <div class="row">
@@ -455,9 +533,8 @@
       <div class="model-head">
         <span></span>
         <span>Model</span>
-        <span class="col-num">Limit</span>
-        <span class="col-num">Context</span>
-        <span class="col-num">Max Out</span>
+        <span class="col-num">Context (tokens)</span>
+        <span class="col-num">Max Out (tokens)</span>
       </div>
       <div id="modelList" class="model-list">
         <div class="empty">No models loaded yet. Enter Base URL &amp; API Key, then click Fetch Models.</div>
@@ -465,7 +542,7 @@
     </div>
 
     <div class="input-row">
-      <input id="customModelInput" type="text" placeholder="Add model ID manually (e.g. openai/gpt-5)" />
+      <input id="customModelInput" type="text" placeholder="Add model ID (e.g. gpt-4o)" />
       <button id="btnAddCustom" type="button">Add</button>
     </div>
 
@@ -589,50 +666,57 @@
       const spanId = document.createElement('span');
       spanId.className = 'model-id';
       spanId.textContent = m.id;
+      spanId.title = m.id;
       main.appendChild(spanId);
       if (m.name && m.name !== m.id) {
         const spanName = document.createElement('span');
         spanName.className = 'model-meta';
         spanName.textContent = m.name;
+        spanName.title = m.name;
         main.appendChild(spanName);
       }
 
       const cur = m.raw || {};
       const ctxVal = cur.contextWindow || m.contextWindow || 0;
       const outVal = cur.maxTokens || m.maxTokens || 0;
-      const badge = document.createElement('span');
-      badge.className = 'model-ctx-tag';
-      badge.textContent = ctxVal ? fmtCtx(ctxVal) : '-';
-      badge.title = outVal ? `max output ${outVal}` : '';
 
-      const mkNum = (val, title, onChange) => {
+      const mkNum = (val, labelText, title, onChange) => {
+        const field = document.createElement('label');
+        field.className = 'ctx-field';
+        const cap = document.createElement('span');
+        cap.className = 'ctx-label';
+        cap.textContent = `${labelText} (tokens)`;
         const inp = document.createElement('input');
         inp.type = 'number';
         inp.min = '0';
         inp.step = '1024';
         inp.className = 'ctx-input';
         inp.title = title;
+        inp.setAttribute('aria-label', title);
         if (val > 0) inp.value = val;
-        inp.placeholder = title.includes('Context') ? 'ctx' : 'out';
+        inp.placeholder = labelText === 'Context' ? 'tokens' : 'tokens';
         inp.addEventListener('click', (e) => e.stopPropagation());
         inp.addEventListener('change', () => {
           const v = parseInt(inp.value, 10);
           onChange(isNaN(v) ? 0 : v);
         });
-        return inp;
+        field.appendChild(cap);
+        field.appendChild(inp);
+        return field;
       };
 
-      row.appendChild(cb);
+      const cbHit = document.createElement('label');
+      cbHit.className = 'cb-hit';
+      cbHit.appendChild(cb);
+      row.appendChild(cbHit);
       row.appendChild(main);
-      row.appendChild(badge);
-      row.appendChild(mkNum(ctxVal, 'Context window (tokens)', (v) => {
+      row.appendChild(mkNum(ctxVal, 'Context', 'Context window (tokens)', (v) => {
         m.contextWindow = v;
         if (!m.raw) m.raw = defaultModelObj(m.id, m.name, m.enabled);
         m.raw.contextWindow = v;
-        badge.textContent = v > 0 ? fmtCtx(v) : '-';
         scheduleAutoSave();
       }));
-      row.appendChild(mkNum(outVal, 'Max output tokens', (v) => {
+      row.appendChild(mkNum(outVal, 'Max out', 'Max output tokens', (v) => {
         m.maxTokens = v;
         if (!m.raw) m.raw = defaultModelObj(m.id, m.name, m.enabled);
         m.raw.maxTokens = v;
@@ -671,22 +755,22 @@
     }
     if (st.needsRestart === true) {
       banner.className = 'ag-banner show warn';
-      text.textContent = 'Antigravity đang mở phiên cũ (chưa nhận BYOM)';
+      text.textContent = 'Antigravity is running with an older session (BYOM not loaded)';
       btn.style.display = '';
       btn.className = 'sm warn-btn';
       btn.dataset.mode = 'restart';
-      if (!agRestartBusy) btn.textContent = 'Khởi động lại Antigravity';
+      if (!agRestartBusy) btn.textContent = 'Restart Antigravity';
     } else if (st.running && !st.needsRestart) {
       banner.className = 'ag-banner show ok';
-      text.textContent = 'Antigravity đang chạy với BYOM';
+      text.textContent = 'Antigravity is running with BYOM';
       btn.style.display = 'none';
     } else if (!st.running && st.installed) {
       banner.className = 'ag-banner show idle';
-      text.textContent = 'Sẵn sàng — mở Antigravity bình thường để dùng';
+      text.textContent = 'Ready — open Antigravity normally to use it';
       btn.style.display = '';
       btn.className = 'sm';
       btn.dataset.mode = 'launch';
-      if (!agRestartBusy) btn.textContent = 'Mở Antigravity';
+      if (!agRestartBusy) btn.textContent = 'Open Antigravity';
     } else {
       banner.className = 'ag-banner';
       text.textContent = '';
@@ -712,7 +796,7 @@
     const mode = btn.dataset.mode || 'restart';
     agRestartBusy = true;
     btn.disabled = true;
-    btn.textContent = mode === 'launch' ? 'Đang mở...' : 'Đang khởi động lại...';
+    btn.textContent = mode === 'launch' ? 'Opening...' : 'Restarting...';
     try {
       const res = await api('/api/antigravity/restart', { method: 'POST', body: '{}' });
       if (!res.ok || res.data.ok === false) {
@@ -755,6 +839,7 @@
         $('baseUrl').value = first.baseUrl || '';
         activeBaseUrl = normalizeBaseUrl(first.baseUrl || '');
         $('apiKey').value = first.apiKey || '';
+        syncApiKeyMaskState();
         $('provBadge').textContent = `ID: ${primaryProviderId}`;
         modelMap.clear();
         for (const m of (first.models || [])) {
@@ -774,11 +859,25 @@
     }
   }
 
+  function syncApiKeyMaskState() {
+    const inp = $('apiKey');
+    const btn = $('btnToggleKey');
+    const masked = inp.value.includes('••••') || inp.value === '[REDACTED]';
+    btn.disabled = masked;
+    btn.textContent = masked ? 'Saved' : (inp.type === 'text' ? 'Hide' : 'Show');
+    btn.title = masked ? 'Saved API key is masked. Type a new key to replace it.' : '';
+    $('apiKeyHint').textContent = masked
+      ? 'API key saved — leave as-is to keep it, or type a new key to replace it.'
+      : '';
+  }
+
+  $('apiKey').addEventListener('input', syncApiKeyMaskState);
+
   $('btnToggleKey').addEventListener('click', () => {
     const inp = $('apiKey');
-    const isPwd = inp.type === 'password';
-    inp.type = isPwd ? 'text' : 'password';
-    $('btnToggleKey').textContent = isPwd ? 'Hide' : 'Show';
+    if ($('btnToggleKey').disabled) return;
+    inp.type = inp.type === 'password' ? 'text' : 'password';
+    syncApiKeyMaskState();
   });
 
   $('filterInput').addEventListener('input', renderModels);
