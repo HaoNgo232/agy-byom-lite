@@ -14,8 +14,8 @@ import (
 	"agy-byom/internal/config"
 )
 
-// CustomModelEntry matches Antigravity CLI's exact customModelsConfig.customModels
-// array entry schema (modelName + label).
+// CustomModelEntry describes one agy CLI custom model. The CLI stores
+// customModelsConfig as a map keyed by model id pointing at {modelName, label}.
 type CustomModelEntry struct {
 	ModelName string `json:"modelName"`
 	Label     string `json:"label"`
@@ -96,8 +96,8 @@ func EndpointBase(cfg config.Config) string {
 	return fmt.Sprintf("http://%s:%d", host, port)
 }
 
-// BuildCustomModelsList generates the exact customModelsConfig.customModels array
-// exposing only the user's real enabled models (no redundant fast/pro aliases).
+// BuildCustomModelsList generates customModelsConfig entries exposing only the
+// user's real enabled models (no redundant fast/pro aliases).
 func BuildCustomModelsList(cfg config.Config) []CustomModelEntry {
 	base := EndpointBase(cfg)
 	prefix := strings.TrimSpace(cfg.Antigravity.ModelPrefix)
@@ -322,14 +322,70 @@ func applyHubSettingsWithChange(cfg config.Config) (bool, error) {
 	return applyCustomModelsWithChange(cfg, path)
 }
 
+// customModelKey derives the customModelsConfig map key (the model id in the
+// gemini-api:// URL) for an entry.
+func customModelKey(modelName string) string {
+	if i := strings.LastIndex(modelName, "/models/"); i >= 0 {
+		if key := modelName[i+len("/models/"):]; key != "" {
+			return key
+		}
+	}
+	return modelName
+}
+
+// pruneCustomModels copies cmc without agy-byom-owned entries. Non-owned
+// entries from the legacy `customModels` array (written by older agy-byom
+// versions, rejected by the CLI) are migrated into the keyed map.
+func pruneCustomModels(cmc map[string]any, basePrefix string) map[string]any {
+	out := make(map[string]any, len(cmc))
+	for k, v := range cmc {
+		if k == "customModels" {
+			if _, legacy := v.([]any); legacy {
+				continue
+			}
+		}
+		if m, ok := v.(map[string]any); ok {
+			if mn, _ := m["modelName"].(string); strings.HasPrefix(mn, basePrefix) {
+				continue
+			}
+		}
+		out[k] = v
+	}
+	if arr, ok := cmc["customModels"].([]any); ok {
+		for _, item := range arr {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			mn, _ := m["modelName"].(string)
+			if mn == "" || strings.HasPrefix(mn, basePrefix) {
+				continue
+			}
+			base := customModelKey(mn)
+			key := base
+			for i := 1; ; i++ {
+				if _, exists := out[key]; !exists {
+					break
+				}
+				key = fmt.Sprintf("%s-%d", base, i)
+			}
+			out[key] = m
+		}
+	}
+	return out
+}
+
 // applyCustomModelsWithChange merges this gateway's models into the
-// customModelsConfig.customModels array of the settings.json at path. Entries
-// whose modelName points at this gateway are owned by agy-byom and replaced;
-// every other entry and key is kept. The first existing version of the file is
-// backed up to <path>.agy-byom.bak. Callers hold the sync lock.
+// customModelsConfig map of the settings.json at path. Entries whose modelName
+// points at this gateway are owned by agy-byom and replaced; every other entry
+// and key is kept. The first existing version of the file is backed up to
+// <path>.agy-byom.bak. Callers hold the sync lock.
 func applyCustomModelsWithChange(cfg config.Config, path string) (bool, error) {
 	basePrefix := "gemini-api://" + EndpointBase(cfg) + "/models/"
 	desired := BuildCustomModelsList(cfg)
+	if len(desired) == 0 {
+		return removeCustomModelsWithChange(cfg, path)
+	}
 
 	// Antigravity (or the user) may rewrite settings.json between our read and
 	// rename without taking our advisory lock. Each attempt re-reads the
@@ -365,26 +421,14 @@ func applyCustomModelsWithChange(cfg config.Config, path string) (bool, error) {
 		if cmc == nil {
 			cmc = map[string]any{}
 		}
-		// Keep non-agy-byom entries from the freshest file.
-		kept := make([]any, 0)
-		if arr, ok := cmc["customModels"].([]any); ok {
-			for _, item := range arr {
-				if m, ok := item.(map[string]any); ok {
-					if mn, _ := m["modelName"].(string); strings.HasPrefix(mn, basePrefix) {
-						continue
-					}
-				}
-				kept = append(kept, item)
-			}
-		}
+		merged := pruneCustomModels(cmc, basePrefix)
 		for _, entry := range desired {
-			kept = append(kept, map[string]any{
+			merged[customModelKey(entry.ModelName)] = map[string]any{
 				"modelName": entry.ModelName,
 				"label":     entry.Label,
-			})
+			}
 		}
-		cmc["customModels"] = kept
-		doc["customModelsConfig"] = cmc
+		doc["customModelsConfig"] = merged
 
 		b, err := marshalIndentedJSON(doc)
 		if err != nil {
@@ -397,9 +441,6 @@ func applyCustomModelsWithChange(cfg config.Config, path string) (bool, error) {
 			return changed, err
 		}
 		changed = true
-		if len(desired) == 0 {
-			return changed, nil
-		}
 		raw, rerr := readFileRetry(path)
 		if rerr != nil {
 			if errors.Is(rerr, os.ErrNotExist) && attempt < maxAttempts-1 {
@@ -492,26 +533,11 @@ func removeCustomModelsWithChange(cfg config.Config, path string) (bool, error) 
 	}
 
 	basePrefix := "gemini-api://" + EndpointBase(cfg) + "/models/"
-	kept := make([]any, 0)
-	if arr, ok := cmc["customModels"].([]any); ok {
-		for _, item := range arr {
-			if m, ok := item.(map[string]any); ok {
-				if mn, _ := m["modelName"].(string); strings.HasPrefix(mn, basePrefix) {
-					continue
-				}
-			}
-			kept = append(kept, item)
-		}
-	}
+	kept := pruneCustomModels(cmc, basePrefix)
 	if len(kept) == 0 {
-		delete(cmc, "customModels")
-	} else {
-		cmc["customModels"] = kept
-	}
-	if len(cmc) == 0 {
 		delete(doc, "customModelsConfig")
 	} else {
-		doc["customModelsConfig"] = cmc
+		doc["customModelsConfig"] = kept
 	}
 
 	return writeJSONAtomicIfChanged(path, doc)
@@ -553,12 +579,10 @@ func extractCustomModelNames(doc map[string]any) map[string]bool {
 	if !ok {
 		return out
 	}
-	if arr, ok := cmc["customModels"].([]any); ok {
-		for _, item := range arr {
-			if m, ok := item.(map[string]any); ok {
-				if mn, _ := m["modelName"].(string); mn != "" {
-					out[mn] = true
-				}
+	for _, item := range cmc {
+		if m, ok := item.(map[string]any); ok {
+			if mn, _ := m["modelName"].(string); mn != "" {
+				out[mn] = true
 			}
 		}
 	}

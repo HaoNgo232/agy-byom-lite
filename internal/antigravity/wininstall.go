@@ -14,7 +14,7 @@ const (
 	autoStartValueName  = "AgyByomLite"
 	uninstallSubKey     = `Software\Microsoft\Windows\CurrentVersion\Uninstall\AgyByomLite`
 	installedDisplay    = "Antigravity BYOM Lite"
-	installedPublisher  = "HaoNgo232"
+	installedPublisher  = "minhdevtry/agy-byom (fork by HaoNgo232)"
 	canonicalExeName    = "agy-byom-lite.exe"
 	cliShimName         = "agy-byom.cmd"
 	startMenuLnkName    = "Antigravity BYOM Lite.lnk"

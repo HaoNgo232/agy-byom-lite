@@ -68,7 +68,8 @@ func TestApplyAndRemoveSyncPreservesUserSettings(t *testing.T) {
 		t.Fatalf("expected 2 synced models (MiniMax & Qwen) and backup, got %+v", st)
 	}
 
-	// Ensure original user settings were untouched AND customModels is a JSON array
+	// Ensure original user settings were untouched AND customModelsConfig is a
+	// keyed map (agy CLI rejects the legacy customModels array).
 	raw, _ := os.ReadFile(settingsPath)
 	var doc map[string]any
 	_ = json.Unmarshal(raw, &doc)
@@ -76,9 +77,16 @@ func TestApplyAndRemoveSyncPreservesUserSettings(t *testing.T) {
 		t.Fatalf("user model setting was clobbered: %+v", doc)
 	}
 	cmc := doc["customModelsConfig"].(map[string]any)
-	arr, ok := cmc["customModels"].([]any)
-	if !ok || len(arr) != 2 {
-		t.Fatalf("expected customModels to be JSON array of length 2, got %#v", cmc["customModels"])
+	if _, legacy := cmc["customModels"]; legacy {
+		t.Fatalf("legacy customModels array still present: %#v", cmc)
+	}
+	if len(cmc) != 2 {
+		t.Fatalf("expected 2 keyed custom models, got %#v", cmc)
+	}
+	for _, key := range []string{"MiniMax-M3.1-Flash", "qwen4-max"} {
+		if _, ok := cmc[key].(map[string]any); !ok {
+			t.Fatalf("missing custom model key %q in %#v", key, cmc)
+		}
 	}
 
 	// Remove sync and verify cleanup

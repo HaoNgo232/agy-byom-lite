@@ -721,7 +721,7 @@ func installPluginWithBinary(srcDir, binPath string) error {
 	}
 
 	if useEmbedded {
-		if err := os.RemoveAll(dstDir); err != nil {
+		if err := clearDirContents(dstDir); err != nil {
 			return err
 		}
 		if err := extractEmbeddedPlugin(dstDir); err != nil {
@@ -740,7 +740,7 @@ func installPluginWithBinary(srcDir, binPath string) error {
 			fmt.Printf("✓ Antigravity plugin already in place at:\n  %s\n", absDst)
 			return nil
 		}
-		if err := os.RemoveAll(dstDir); err != nil {
+		if err := clearDirContents(dstDir); err != nil {
 			return err
 		}
 		if err := copyDir(src, dstDir); err != nil {
@@ -829,6 +829,24 @@ func patchInstalledPluginBinaryPaths(dstDir, preferredBinPath string) {
 
 	// hooks.json is intentionally no longer shipped (IDE LS 2.5.x panics on
 	// SessionStart injectSteps payloads). Nothing to patch here.
+}
+
+// clearDirContents empties dir without deleting it: a running MCP child holds
+// dir as its CWD, which makes RemoveAll(dir) fail on Windows.
+func clearDirContents(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	for _, entry := range entries {
+		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func copyDir(src, dst string) error {

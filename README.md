@@ -233,6 +233,6 @@ If GNU `make` is installed, `make build`, `make build-console`, `make test`, and
 
 ## License
 
-Antigravity BYOM Lite is licensed under the Apache License, Version 2.0. See [`LICENSE`](LICENSE).
+Antigravity BYOM Lite is a fork of [agy-byom](https://github.com/minhdevtry/agy-byom) by minhdevtry, maintained at [HaoNgo232/agy-byom-lite](https://github.com/HaoNgo232/agy-byom-lite) by HaoNgo232. It is licensed under the Apache License, Version 2.0. See [`LICENSE`](LICENSE).
 
 Portions derived from upstream `minhdevtry/agy-byom` remain under the MIT License. See [`NOTICE`](NOTICE).

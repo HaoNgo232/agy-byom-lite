@@ -8,8 +8,8 @@
     "#1": {
       "0409": {
         "identity": {
-          "name": "HaoNgo232.agy-byom-lite",
-          "version": "1.5.0.0"
+          "name": "minhdevtry.agy-byom-lite",
+          "version": "1.5.1.0"
         },
         "description": "Antigravity BYOM Lite",
         "minimum-os": "win10",
@@ -28,12 +28,12 @@
         },
         "info": {
           "0409": {
-            "Comments": "Single-provider BYOM Lite gateway for Google Antigravity.",
-            "CompanyName": "HaoNgo232",
+            "Comments": "Single-provider BYOM Lite gateway for Google Antigravity. Fork of minhdevtry/agy-byom by HaoNgo232.",
+            "CompanyName": "minhdevtry/agy-byom",
             "FileDescription": "Antigravity BYOM Lite",
             "FileVersion": "0.0.0.0",
             "InternalName": "agy-byom-lite",
-            "LegalCopyright": "Copyright (c) 2026 HaoNgo232",
+            "LegalCopyright": "Copyright (c) 2026 agy-byom contributors (minhdevtry/agy-byom); fork modifications (c) 2026 HaoNgo232",
             "OriginalFilename": "agy-byom-lite.exe",
             "ProductName": "Antigravity BYOM Lite",
             "ProductVersion": "0.0.0"

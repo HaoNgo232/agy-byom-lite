@@ -10,7 +10,7 @@ import (
 	"agy-byom/internal/config"
 )
 
-func readCustomModels(t *testing.T, path string) (map[string]any, []map[string]any) {
+func readCustomModels(t *testing.T, path string) (map[string]any, map[string]map[string]any) {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -20,12 +20,11 @@ func readCustomModels(t *testing.T, path string) (map[string]any, []map[string]a
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("parse %s: %v", path, err)
 	}
-	var out []map[string]any
+	out := map[string]map[string]any{}
 	cmc, _ := doc["customModelsConfig"].(map[string]any)
-	arr, _ := cmc["customModels"].([]any)
-	for _, item := range arr {
+	for key, item := range cmc {
 		if m, ok := item.(map[string]any); ok {
-			out = append(out, m)
+			out[key] = m
 		}
 	}
 	return doc, out
@@ -62,10 +61,8 @@ func TestApplyAndRemoveSyncManagesHubSettings(t *testing.T) {
 	original := `{
   "theme": "dark",
   "customModelsConfig": {
-    "customModels": [
-      {"modelName": "gemini-api://https://example.invalid/models/mine", "label": "Mine"},
-      {"modelName": "gemini-api://http://127.0.0.1:24180/models/stale", "label": "Stale"}
-    ]
+    "mine": {"modelName": "gemini-api://https://example.invalid/models/mine", "label": "Mine"},
+    "stale": {"modelName": "gemini-api://http://127.0.0.1:24180/models/stale", "label": "Stale"}
   }
 }`
 	if err := os.WriteFile(hubPath, []byte(original), 0o600); err != nil {
@@ -94,18 +91,14 @@ func TestApplyAndRemoveSyncManagesHubSettings(t *testing.T) {
 	if doc["theme"] != "dark" {
 		t.Fatalf("unrelated hub key lost: %v", doc)
 	}
-	names := map[string]bool{}
-	for _, m := range models {
-		names[m["modelName"].(string)] = true
-	}
 	want := "gemini-api://http://127.0.0.1:24180/models/alpha-model"
-	if !names[want] || !names["gemini-api://https://example.invalid/models/mine"] || names["gemini-api://http://127.0.0.1:24180/models/stale"] || len(names) != 2 {
-		t.Fatalf("hub models = %v", names)
+	if models["alpha-model"] == nil || models["alpha-model"]["modelName"] != want || models["mine"] == nil || models["stale"] != nil || len(models) != 2 {
+		t.Fatalf("hub models = %v", models)
 	}
 
 	// The CLI file gets the same entries.
 	_, cliModels := readCustomModels(t, cfg.Antigravity.SettingsPath)
-	if len(cliModels) != 1 || cliModels[0]["modelName"] != want {
+	if len(cliModels) != 1 || cliModels["alpha-model"] == nil || cliModels["alpha-model"]["modelName"] != want {
 		t.Fatalf("cli models = %v", cliModels)
 	}
 
@@ -142,6 +135,39 @@ func TestApplyAndRemoveSyncManagesHubSettings(t *testing.T) {
 	}
 	if _, ok := doc["customModelsConfig"]; ok {
 		t.Fatalf("empty customModelsConfig should be dropped: %v", doc)
+	}
+}
+
+func TestApplySyncMigratesLegacyCustomModelsArray(t *testing.T) {
+	_, cfg := isolateSyncEnv(t)
+	t.Setenv("ZDOTDIR", "")
+	cliPath := cfg.Antigravity.SettingsPath
+	legacy := `{
+  "customModelsConfig": {
+    "customModels": [
+      {"modelName": "gemini-api://https://example.invalid/models/foreign", "label": "Foreign"},
+      {"modelName": "gemini-api://http://127.0.0.1:24180/models/stale", "label": "Stale"}
+    ]
+  }
+}`
+	if err := os.WriteFile(cliPath, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	addModel(&cfg, "alpha")
+	st, err := ApplySync(cfg)
+	if err != nil {
+		t.Fatalf("ApplySync: %v", err)
+	}
+	if !st.InSync {
+		t.Fatalf("status after migration = %+v", st)
+	}
+	doc, models := readCustomModels(t, cliPath)
+	cmc := doc["customModelsConfig"].(map[string]any)
+	if _, legacyKey := cmc["customModels"]; legacyKey {
+		t.Fatalf("legacy customModels key survived: %#v", cmc)
+	}
+	if models["alpha-model"] == nil || models["foreign"] == nil || models["stale"] != nil || len(models) != 2 {
+		t.Fatalf("migrated models = %#v", models)
 	}
 }
 

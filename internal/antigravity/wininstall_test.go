@@ -130,7 +130,7 @@ func TestAutoStartAndUninstallRegistryHooks(t *testing.T) {
 	}
 	if uninst.DisplayName != "Antigravity BYOM Lite" ||
 		uninst.DisplayVersion != "1.5.0" ||
-		uninst.Publisher != "HaoNgo232" ||
+		uninst.Publisher != "minhdevtry/agy-byom (fork by HaoNgo232)" ||
 		uninst.DisplayIcon != `"`+bin+`",0` ||
 		uninst.UninstallString != `"`+bin+`" uninstall --gui` ||
 		uninst.InstallLocation != filepath.Dir(bin) ||
